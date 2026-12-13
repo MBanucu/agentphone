@@ -111,11 +111,12 @@ screenstream_start() {
     fi
     # Headless consent: this app-op lets the platform answer for the dialog.
     adb shell appops set --uid "$SS_PKG" PROJECT_MEDIA allow >/dev/null 2>&1 || true
+    # One call starts the capture and the recording; asking for them separately
+    # races, because `record` restarts a capture it finds mid-initialisation.
     adb shell am start -W -n "$SS_PKG/io.github.mbanucu.screenstream.ScreenStreamActivity" \
-        --ei scale 2 --ei port 0 --ei encoded_port 0 >/dev/null 2>&1 || true
-    adb shell content call --uri "$SS_AUTH" --method start \
-        --extra port:i:0 --extra encoded_port:i:0 | sed 's/^/screenstream: /' || true
-    adb shell content call --uri "$SS_AUTH" --method record | sed 's/^/screenstream: /' || true
+        --ez record true --ei scale 2 --ei port 0 --ei encoded_port 0 >/dev/null 2>&1 || true
+    sleep 2
+    adb shell content call --uri "$SS_AUTH" --method status | sed 's/^/screenstream: /' || true
     adb shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
 }
 
