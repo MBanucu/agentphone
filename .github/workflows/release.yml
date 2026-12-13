@@ -1,0 +1,65 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install platform and build tools
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f | head -1)"
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Restore signing key
+        # Optional. Without a key, build.sh generates a throwaway one, which means
+        # each build has a different signature and cannot update an installed APK.
+        run: |
+          if [ -n "${KEYSTORE_BASE64}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > debug.keystore
+            echo "using the repository signing key"
+          else
+            echo "no ANDROID_KEYSTORE_BASE64 secret set - generating a build-local key"
+          fi
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+
+      - name: Build
+        env:
+          ANDROID_JAR: ${{ env.ANDROID_HOME }}/platforms/android-34/android.jar
+          PATH: ${{ env.ANDROID_HOME }}/build-tools/34.0.0:${{ env.PATH }}
+        run: |
+          chmod +x build.sh
+          ./build.sh
+          aapt dump badging build/agentphone.apk | head -1
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentphone-apk
+          path: build/agentphone.apk
+
+      - name: Attach APK to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/agentphone.apk
+          generate_release_notes: true
