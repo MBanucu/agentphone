@@ -51,7 +51,7 @@ jobs:
           aapt dump badging build/agentphone.apk | head -1
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: agentphone-apk
           path: build/agentphone.apk
