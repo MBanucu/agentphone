@@ -99,10 +99,9 @@ class Device:
         except Exception as error:
             lines.append("pid: %s" % error)
         try:
-            bound = [line.strip() for line in
-                     self.adb("shell", "dumpsys", "accessibility").splitlines()
-                     if "Bound services" in line]
-            lines.append("accessibility: %s" % (bound[0] if bound else "not bound"))
+            dump = self.adb("shell", "dumpsys", "accessibility")
+            lines.append("accessibility dump (first 40 lines):\n    "
+                         + "\n    ".join(dump.splitlines()[:40]))
         except Exception as error:
             lines.append("accessibility: %s" % error)
         try:
