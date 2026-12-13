@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/page_debug"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/dbg_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Reading settings…"
+            android:textColor="#9E9E9E"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Pointer location"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <Switch
+            android:id="@+id/sw_pointer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Show touch coordinates bar" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Draws the system bar with X/Y, dx/dy, velocity and pressure at the top of the screen."
+            android:textColor="#757575"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Show taps"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <Switch
+            android:id="@+id/sw_taps"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Show dots where you touch" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Draws a white dot at every touch point."
+            android:textColor="#757575"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Status bar"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <Switch
+            android:id="@+id/sw_statusbar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Hide status bar" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Hides the bar while Agent Phone is open (swipe down from the top edge to peek). It also sets global policy_control immersive.status=*, which Android 15 and many OEM builds ignore for other apps."
+            android:textColor="#757575"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Swipe trail"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <Switch
+            android:id="@+id/sw_trail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Draw the swipe path on screen" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Traces the finger path above all apps while you swipe, read straight from the touchscreen."
+            android:textColor="#757575"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Follow taps"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/dbg_access_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Accessibility service: checking…"
+            android:textColor="#9E9E9E"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btn_access_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Open accessibility settings" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="The cursor follows the exact touch point when the touchscreen reader is connected. Without it, the accessibility service falls back to the centre of the tapped element."
+            android:textColor="#757575"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_debug_refresh"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Refresh" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="These are Developer options (Settings → System → Developer options). Android blocks apps from writing them directly, so the app sets them through its own adb shell."
+            android:textColor="#757575"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

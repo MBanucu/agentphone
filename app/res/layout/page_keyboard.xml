@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/page_keyboard"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/kb_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Keyboard status"
+            android:textColor="#9E9E9E"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btn_toggle_keyboard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Show keyboard" />
+
+        <TextView
+            android:id="@+id/kb_permission_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Missing WRITE_SECURE_SETTINGS. Run: adb shell pm grant dev.agentphone android.permission.WRITE_SECURE_SETTINGS"
+            android:textColor="#F44336"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Test field"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <EditText
+            android:id="@+id/kb_test_field"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#1E1E1E"
+            android:hint="Type here to test the keyboard setting"
+            android:inputType="text"
+            android:minHeight="56dp"
+            android:padding="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Hidden mode uses the built-in no-op IME: no keyboard appears anywhere, but adb input text still types."
+            android:textColor="#757575"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>
