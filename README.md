@@ -76,6 +76,28 @@ Reading the phone state goes through the app's own adb connection, so it works w
 without a bridge: the Display and Debug pages show `wm size`, `wm density`, and the values of the
 developer-option toggles they control.
 
+## Python client
+
+`client/agentphone.py` wraps the broadcasts so an agent can call them as methods. It has no
+dependencies beyond `adb` on PATH.
+
+```python
+import sys; sys.path.insert(0, "client")
+from agentphone import Phone
+
+phone = Phone()                      # or Phone(serial="127.0.0.1:5555")
+phone.move(720, 1600)
+phone.trail([(720, 1600), (720, 1000)])   # preview a swipe
+phone.clear_trail()
+phone.click(160, 300)
+phone.text("hello agent")
+phone.enter()
+phone.swipe(720, 2500, 720, 1000, duration=300)
+phone.opacity(100)
+```
+
+Every method raises `agentphone.PhoneError` if adb fails or no device is reachable.
+
 ## What is in the app
 
 | Page | Purpose |
