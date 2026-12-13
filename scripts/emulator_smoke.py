@@ -105,6 +105,16 @@ class Device:
         except Exception as error:
             lines.append("accessibility: %s" % error)
         try:
+            services = self.adb("shell", "cmd", "package", "query-services", "--components",
+                                "-a", "android.accessibilityservice.AccessibilityService")
+            listed = [line.strip() for line in services.splitlines() if PACKAGE in line]
+            lines.append("query-services sees us: %s" % (listed or "no"))
+            count = self.adb("shell", "dumpsys", "accessibility").split("installedServiceCount=")
+            if len(count) > 1:
+                lines.append("installedServiceCount=%s" % count[1].split(",")[0].split("}")[0])
+        except Exception as error:
+            lines.append("services: %s" % error)
+        try:
             windows = [line.strip() for line in
                        self.adb("shell", "dumpsys", "window", "windows").splitlines()
                        if PACKAGE in line]

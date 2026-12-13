@@ -13,6 +13,18 @@ adb wait-for-device
 adb uninstall "$PKG" >/dev/null 2>&1 || true
 adb install --no-incremental -r "$APK"
 
+# A freshly installed package is not always picked up by the accessibility
+# manager until the device restarts, which would leave the service unbound.
+adb reboot
+adb wait-for-device
+for _ in $(seq 60); do
+    if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+        break
+    fi
+    sleep 2
+done
+sleep 5
+
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
 
