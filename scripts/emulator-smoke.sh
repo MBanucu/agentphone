@@ -90,4 +90,46 @@ fi
 echo "accessibility_enabled=$(value accessibility_enabled)"
 echo "enabled_accessibility_services=$(value enabled_accessibility_services)"
 
+SS_PKG=io.github.mbanucu.screenstream.app
+SS_AUTH=content://io.github.mbanucu.screenstream.control
+SS_URL=${SCREENSTREAM_URL:-https://github.com/MBanucu/screenstream/releases/download/v0.6.3/screenstream-0.6.3.apk}
+
+# Debug output: screenstream records the emulator's screen to an MP4 while the
+# smoke runs, so a failed pixel check can be watched instead of guessed at.
+# Best effort - a broken recorder must not fail the smoke test itself.
+screenstream_start() {
+    [ "${USE_SCREENSTREAM:-1}" = "1" ] || return 0
+    local apk
+    apk="$(mktemp -d)/screenstream.apk"
+    if ! curl -fsSL --retry 2 -o "$apk" "$SS_URL"; then
+        echo "screenstream: could not download $SS_URL"
+        return 0
+    fi
+    if ! adb install -r "$apk" >/dev/null 2>&1; then
+        echo "screenstream: install failed"
+        return 0
+    fi
+    # Headless consent: this app-op lets the platform answer for the dialog.
+    adb shell appops set --uid "$SS_PKG" PROJECT_MEDIA allow >/dev/null 2>&1 || true
+    adb shell am start -W -n "$SS_PKG/io.github.mbanucu.screenstream.ScreenStreamActivity" \
+        --ei scale 2 --ei port 0 --ei encoded_port 0 >/dev/null 2>&1 || true
+    adb shell content call --uri "$SS_AUTH" --method start \
+        --extra port:i:0 --extra encoded_port:i:0 | sed 's/^/screenstream: /' || true
+    adb shell content call --uri "$SS_AUTH" --method record | sed 's/^/screenstream: /' || true
+    adb shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+}
+
+screenstream_stop() {
+    [ "${USE_SCREENSTREAM:-1}" = "1" ] || return 0
+    adb shell content call --uri "$SS_AUTH" --method recording 2>/dev/null | sed 's/^/screenstream: /' || true
+    mkdir -p artifacts/screenstream
+    adb pull "/sdcard/Android/data/$SS_PKG/files/recordings/." artifacts/screenstream/ >/dev/null 2>&1 || true
+    adb shell content call --uri "$SS_AUTH" --method stop >/dev/null 2>&1 || true
+    adb shell appops set --uid "$SS_PKG" PROJECT_MEDIA default >/dev/null 2>&1 || true
+    ls -l artifacts/screenstream 2>/dev/null || true
+}
+
+trap screenstream_stop EXIT
+screenstream_start
+
 python3 scripts/emulator_smoke.py

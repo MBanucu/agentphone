@@ -23,6 +23,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from agentphone import Phone, PhoneError  # noqa: E402
 
 PACKAGE = "dev.agentphone"
+ACCESSIBILITY_SERVICE = PACKAGE + "/.TapListenerService"
+# dumpsys prints the window type by name on some images and as the number on
+# others (2032 is TYPE_ACCESSIBILITY_OVERLAY).
+TRUSTED_WINDOW_TYPES = ("ACCESSIBILITY_OVERLAY", "2032")
 CURSOR_RGB = (255, 45, 85)
 ARTIFACTS = os.environ.get("ARTIFACTS", "artifacts")
 
@@ -90,6 +94,19 @@ class Device:
         dump = self.adb("shell", "dumpsys", "accessibility")
         return any("Bound services" in line and "label=Agent Phone" in line
                    for line in dump.splitlines())
+
+    def enable_accessibility(self):
+        """Re-attaches the tap service after force-stopping the app."""
+        for _ in range(3):
+            self.adb("shell", "settings", "put", "secure", "accessibility_enabled", "0")
+            self.adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
+                     ACCESSIBILITY_SERVICE)
+            self.adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+            if wait_for(self.accessibility_bound, "the accessibility service",
+                        timeout=15, quiet=True):
+                return True
+            time.sleep(2)
+        return False
 
     def tap(self, x, y):
         self.adb("shell", "input", "tap", str(x), str(y))
@@ -310,6 +327,13 @@ def authorise_app_adb(device):
         raise SmokeError("the same adb key was asked for authorisation again")
     print("   reconnected after a restart without a dialog")
 
+    # force-stop drops the accessibility binding, and an unbound service puts
+    # the cursor in an untrusted overlay the platform caps at 0.8 alpha, which
+    # no longer paints the colour the rest of the smoke test looks for.
+    if not device.enable_accessibility():
+        raise SmokeError("the accessibility service did not come back after the restarts")
+    print("   accessibility service is bound again")
+
 
 def close(actual, expected, tolerance=6):
     return all(abs(a - b) <= tolerance for a, b in zip(actual, expected))
@@ -330,7 +354,7 @@ def run(device):
     # A fresh install starts with the untrusted window and upgrades once the
     # accessibility service connects; some images never bind it.
     trusted = bool(wait_for(
-        lambda: device.window_type() == "ACCESSIBILITY_OVERLAY" or None,
+        lambda: device.window_type() in TRUSTED_WINDOW_TYPES or None,
         "the trusted cursor window", timeout=45, quiet=True))
     print("   window:", device.window_type(), "(trusted)" if trusted else "(untrusted)")
 
@@ -372,8 +396,9 @@ def run(device):
     print("   100%%: %s   40%%: %s" % (solid, faded))
 
     if not trusted:
-        print("   SKIPPED click/key/text: the accessibility service is not bound on this device")
-        return
+        print(device.diagnostics(), flush=True)
+        raise SmokeError("the cursor is in an untrusted overlay (type %s): the "
+                         "accessibility service is not bound" % device.window_type())
 
     step("CLICK opens the drawer, KEY BACK closes it")
     menu = device.bounds_of("btn_menu")
