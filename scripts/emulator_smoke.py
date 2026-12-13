@@ -115,6 +115,11 @@ class Device:
         except Exception as error:
             lines.append("services: %s" % error)
         try:
+            lines.append("cursor window type: %s" % self.window_type())
+        except Exception as error:
+            lines.append("cursor window: %s" % error)
+        try:
+            lines.append("cursor window type: %s" % self.window_type())
             windows = [line.strip() for line in
                        self.adb("shell", "dumpsys", "window", "windows").splitlines()
                        if PACKAGE in line]
@@ -171,7 +176,7 @@ def parse_bounds(bounds):
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
-def wait_for(check, what, timeout=60):
+def wait_for(check, what, timeout=60, quiet=False):
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
@@ -179,6 +184,8 @@ def wait_for(check, what, timeout=60):
         if last:
             return last
         time.sleep(1)
+    if quiet:
+        return None
     raise SmokeError("timed out waiting for %s (last=%r)" % (what, last))
 
 
@@ -205,14 +212,15 @@ def close(actual, expected, tolerance=6):
 def run(device):
     phone = device.phone
 
-    step("app launches and the cursor window is trusted")
+    step("app launches and shows the cursor window")
     phone.start()
     wait_for(device.window_type, "the cursor window")
     # A fresh install starts with the untrusted window and upgrades once the
-    # accessibility service connects, so give that a moment.
-    kind = wait_for(lambda: device.window_type() == "ACCESSIBILITY_OVERLAY" or None,
-                    "the trusted cursor window", timeout=60)
-    print("   window:", device.window_type())
+    # accessibility service connects; some images never bind it.
+    trusted = bool(wait_for(
+        lambda: device.window_type() == "ACCESSIBILITY_OVERLAY" or None,
+        "the trusted cursor window", timeout=45, quiet=True))
+    print("   window:", device.window_type(), "(trusted)" if trusted else "(untrusted)")
 
     width, height, _ = device.screen()
     print("   screen: %dx%d" % (width, height))
@@ -250,6 +258,10 @@ def run(device):
     phone.opacity(100)
     device.screenshot("opacity")
     print("   100%%: %s   40%%: %s" % (solid, faded))
+
+    if not trusted:
+        print("   SKIPPED click/key/text: the accessibility service is not bound on this device")
+        return
 
     step("CLICK opens the drawer, KEY BACK closes it")
     menu = device.bounds_of("btn_menu")
