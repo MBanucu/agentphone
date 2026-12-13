@@ -91,6 +91,11 @@ class Device:
         return any("Bound services" in line and "label=Agent Phone" in line
                    for line in dump.splitlines())
 
+    def guest_adb_5555(self):
+        """Whether adbd listens on the guest's plaintext 5555 (legacy tcpip mode)."""
+        table = self.adb("shell", "cat", "/proc/net/tcp", "/proc/net/tcp6")
+        return any(":15B3" in line and " 0A " in line for line in table.splitlines())
+
     def diagnostics(self):
         """What to look at when a check fails: process, service binding, windows, log."""
         lines = []
@@ -116,10 +121,12 @@ class Device:
             lines.append("services: %s" % error)
         try:
             lines.append("cursor window type: %s" % self.window_type())
+            lines.append("guest adb on 5555: %s" % self.guest_adb_5555())
         except Exception as error:
             lines.append("cursor window: %s" % error)
         try:
             lines.append("cursor window type: %s" % self.window_type())
+            lines.append("guest adb on 5555: %s" % self.guest_adb_5555())
             windows = [line.strip() for line in
                        self.adb("shell", "dumpsys", "window", "windows").splitlines()
                        if PACKAGE in line]
