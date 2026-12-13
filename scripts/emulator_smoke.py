@@ -92,18 +92,30 @@ class Device:
                    for line in dump.splitlines())
 
     def diagnostics(self):
+        """What to look at when a check fails: process, service binding, windows, log."""
         lines = []
         try:
-            lines.append("accessibility bound: %s" % self.accessibility_bound())
+            lines.append("pid: %s" % self.adb("shell", "pidof", PACKAGE).strip())
+        except Exception as error:
+            lines.append("pid: %s" % error)
+        try:
+            bound = [line.strip() for line in
+                     self.adb("shell", "dumpsys", "accessibility").splitlines()
+                     if "Bound services" in line]
+            lines.append("accessibility: %s" % (bound[0] if bound else "not bound"))
         except Exception as error:
             lines.append("accessibility: %s" % error)
         try:
-            lines.append("cursor window: %s" % self.window_type())
+            windows = [line.strip() for line in
+                       self.adb("shell", "dumpsys", "window", "windows").splitlines()
+                       if PACKAGE in line]
+            lines.append("windows: %s" % (windows or "none"))
         except Exception as error:
-            lines.append("window: %s" % error)
+            lines.append("windows: %s" % error)
         try:
-            lines.append("logcat:")
-            lines.append(self.adb("shell", "logcat", "-d", "-s", "AgentCursor:*", "-t", "40"))
+            interesting = [line for line in self.adb("shell", "logcat", "-d", "-t", "300").splitlines()
+                           if PACKAGE in line or "AndroidRuntime" in line or "AgentCursor" in line]
+            lines.append("logcat:\n    " + "\n    ".join(interesting[-25:]))
         except Exception as error:
             lines.append("logcat: %s" % error)
         return "\n".join(lines)
@@ -259,6 +271,7 @@ def main():
     try:
         run(device)
     except (SmokeError, PhoneError) as error:
+        print(device.diagnostics(), flush=True)
         try:
             print("   screenshot:", device.screenshot("failure"), flush=True)
         except Exception:
