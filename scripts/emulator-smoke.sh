@@ -41,20 +41,29 @@ maybe_reboot
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
 
-# Enable the service before the app starts, and never force-stop it afterwards:
-# that would drop the binding the system just made.
-adb shell am force-stop "$PKG"
-adb shell settings put secure accessibility_enabled 0
-adb shell settings put secure enabled_accessibility_services "$SERVICE"
-adb shell settings put secure accessibility_enabled 1
-sleep 2
+# Writing the settings is not enough on a fresh emulator: the accessibility
+# manager sometimes misses the newly installed package, so check that it really
+# enabled the service and retry (with a reboot) when it did not.
+enabled() {
+    adb shell dumpsys accessibility | grep "Enabled services" | grep -q "$SERVICE"
+}
 
-if [ "$(value enabled_accessibility_services)" != "$SERVICE" ]; then
-    echo "accessibility setting did not stick, retrying for user 0"
-    adb shell settings put --user 0 secure enabled_accessibility_services "$SERVICE"
-    adb shell settings put --user 0 secure accessibility_enabled 1
-    sleep 2
-fi
+for attempt in 1 2 3; do
+    adb shell settings put secure accessibility_enabled 0
+    adb shell settings put secure enabled_accessibility_services "$SERVICE"
+    adb shell settings put secure accessibility_enabled 1
+    for _ in $(seq 15); do
+        if enabled; then
+            echo "accessibility enabled (attempt $attempt)"
+            break 2
+        fi
+        sleep 1
+    done
+    echo "accessibility not enabled after attempt $attempt"
+    maybe_reboot
+done
+
+enabled || { echo "accessibility service could not be enabled" >&2; exit 1; }
 
 echo "accessibility_enabled=$(value accessibility_enabled)"
 echo "enabled_accessibility_services=$(value enabled_accessibility_services)"
