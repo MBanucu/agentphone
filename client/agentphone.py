@@ -22,6 +22,7 @@ from __future__ import annotations
 import shlex
 import shutil
 import subprocess
+import time
 from typing import Iterable, Optional, Tuple
 
 __all__ = ["Phone", "PhoneError"]
@@ -74,6 +75,18 @@ class Phone:
                 # The device shell runs this, so keep ; and spaces inside the value.
                 args += ["--es", key, shlex.quote(str(value))]
         self._run(*args)
+
+    # -- app --------------------------------------------------------------
+
+    def start(self, wait: float = 1.5) -> None:
+        """Launch the app, which brings the cursor service up.
+
+        The broadcasts only reach a running app: Android does not let a
+        background broadcast start the app's foreground service, so call this
+        once before driving a phone that is not already showing the cursor.
+        """
+        self._run("shell", "am", "start", "-n", f"{self.PACKAGE}/.MainActivity")
+        time.sleep(wait)
 
     # -- cursor -----------------------------------------------------------
 

@@ -1,7 +1,10 @@
 package dev.agentphone;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
 import android.view.GestureDetector;
@@ -57,6 +60,28 @@ public class MainActivity extends Activity implements DebugPage.Host {
         setupNavigation();
         setImmersive(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("hide_statusbar", false));
         setPage(getSharedPreferences(PREFS, MODE_PRIVATE).getInt("tab", 0), false);
+        startCursorIfEnabled();
+    }
+
+    /**
+     * Brings the cursor up on launch so an agent that starts the app can control the
+     * phone straight away, instead of having to open the Cursor page first. Stays off
+     * after HIDE on the Cursor page until SHOW CURSOR is pressed again.
+     */
+    private void startCursorIfEnabled() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!prefs.getBoolean("cursor_on", true) || !Settings.canDrawOverlays(this)) {
+            return;
+        }
+        Intent service = new Intent(this, CursorService.class)
+                .putExtra("x", prefs.getInt("x", 0))
+                .putExtra("y", prefs.getInt("y", 0))
+                .putExtra("opacity", prefs.getInt("opacity", 100));
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(service);
+        } else {
+            startService(service);
+        }
     }
 
     @Override

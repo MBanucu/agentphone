@@ -69,7 +69,9 @@ adb shell am broadcast -a $PKG.KEY    --es key ENTER
 adb shell am broadcast -a $PKG.OPACITY --ei opacity 100
 ```
 
-The app must be running (the Cursor page starts its service). `MOVE`/`TRAIL`/`OPACITY` only need
+Launching the app starts the cursor service, unless the cursor was hidden with HIDE on the
+Cursor page; `Phone.start()` in the Python client does this for you. After an app update,
+re-run `install.sh`: the accessibility service does not rebind by itself. `MOVE`/`TRAIL`/`OPACITY` only need
 the app process; `CLICK`/`TEXT`/`SWIPE`/`KEY` need the accessibility service bound.
 
 Reading the phone state goes through the app's own adb connection, so it works without root and
@@ -86,6 +88,7 @@ import sys; sys.path.insert(0, "client")
 from agentphone import Phone
 
 phone = Phone()                      # or Phone(serial="127.0.0.1:5555")
+phone.start()                        # launch the app so the cursor service is up
 phone.move(720, 1600)
 phone.trail([(720, 1600), (720, 1000)])   # preview a swipe
 phone.clear_trail()

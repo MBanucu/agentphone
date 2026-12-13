@@ -133,6 +133,7 @@ class CursorPage {
         root.findViewById(R.id.btn_hide).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                prefs().edit().putBoolean("cursor_on", false).apply();
                 activity.stopService(new Intent(activity, CursorService.class));
                 status.setText("Cursor hidden");
             }
@@ -250,6 +251,7 @@ class CursorPage {
         e.putInt("label", labelSpinner.getSelectedItemPosition());
         e.putInt("step", stepSpinner.getSelectedItemPosition());
         e.putInt("opacity", so.getProgress());
+        e.putBoolean("cursor_on", true);
         e.apply();
 
         boolean allowed = Settings.canDrawOverlays(activity);
