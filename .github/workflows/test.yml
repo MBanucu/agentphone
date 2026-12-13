@@ -76,3 +76,11 @@ jobs:
           name: smoke-screenshots
           path: artifacts/
           if-no-files-found: ignore
+
+      - name: Upload screenstream recording
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: screenstream-recording
+          path: artifacts/screenstream/
+          if-no-files-found: ignore
