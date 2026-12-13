@@ -127,6 +127,26 @@ an `android.jar` at `.build/android-34-ext12/android.jar` (or `$ANDROID_JAR`). O
 The signing key is `debug.keystore`, generated on first build. Do not ship it; use your own key
 for releases.
 
+## Tests
+
+`client/test_agentphone.py` covers the client's command building against a fake `adb`, so it needs
+no device:
+
+```sh
+python3 -m unittest discover -s client -v
+```
+
+`scripts/emulator-smoke.sh` installs a fresh build on the connected device or emulator, grants
+overlay and accessibility, and runs `scripts/emulator_smoke.py`. That test drives the app through
+the broadcast API and checks pixels: the cursor window is trusted, `MOVE` puts an opaque dot on the
+exact point, `TRAIL` draws and clears, `OPACITY` changes the dot, `CLICK`/`BACK` open and close the
+drawer, and `TEXT` lands in the test field. Screenshots are written to `artifacts/`.
+
+CI (`.github/workflows/test.yml`) runs the unit tests on every push to `main` and the smoke test on
+an API 34 x86_64 emulator. What the emulator cannot cover: the app's own adb connection (Display
+and Debug pages) and following a real finger or stylus, because those need a loopback adbd with
+wireless debugging and this device's digitizer node respectively.
+
 ## Limitations
 
 - Touch injection needs the accessibility service; adb `input` never reaches the digitizer, and a
