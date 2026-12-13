@@ -4,3 +4,4 @@ debug.keystore
 *.apk
 *.idsig
 *.png
+artifacts/

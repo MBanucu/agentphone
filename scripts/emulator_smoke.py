@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Smoke test for Agent Phone, run against a device or emulator over adb.
+
+Checks the parts that do not depend on the phone's own adb connection: the
+cursor window, the broadcast control API, and the drawing that proves it.
+
+    python3 scripts/emulator_smoke.py [--serial 127.0.0.1:5555]
+
+Screenshots are written to $ARTIFACTS (default: artifacts/) so a failure in CI
+can be looked at afterwards.
+"""
+
+import argparse
+import os
+import struct
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "client"))
+
+from agentphone import Phone, PhoneError  # noqa: E402
+
+PACKAGE = "dev.agentphone"
+CURSOR_RGB = (255, 45, 85)
+ARTIFACTS = os.environ.get("ARTIFACTS", "artifacts")
+
+
+class SmokeError(AssertionError):
+    pass
+
+
+class Device:
+    def __init__(self, phone):
+        self.phone = phone
+        self.serial = phone.serial
+        os.makedirs(ARTIFACTS, exist_ok=True)
+
+    def adb(self, *args, binary=False):
+        command = [self.phone.adb]
+        if self.serial:
+            command += ["-s", self.serial]
+        command += list(args)
+        done = subprocess.run(command, capture_output=True)
+        if done.returncode != 0:
+            raise SmokeError(done.stderr.decode(errors="replace").strip() or "adb failed")
+        return done.stdout if binary else done.stdout.decode(errors="replace")
+
+    def screenshot(self, name):
+        path = os.path.join(ARTIFACTS, name + ".png")
+        with open(path, "wb") as handle:
+            handle.write(self.adb("exec-out", "screencap", "-p", binary=True))
+        return path
+
+    def screen(self):
+        """Returns (width, height, pixels) with pixels as raw RGBA bytes."""
+        data = self.adb("exec-out", "screencap", binary=True)
+        if len(data) < 12:
+            raise SmokeError("screencap returned no data")
+        width, height, pixel_format = struct.unpack("<III", data[:12])
+        # Android 9+ adds a colorspace int to the header.
+        header = 16 if len(data) >= width * height * 4 + 16 else 12
+        if pixel_format != 1:
+            raise SmokeError("unexpected screencap format %d" % pixel_format)
+        return width, height, data[header:]
+
+    def pixel(self, x, y):
+        width, height, pixels = self.screen()
+        offset = (y * width + x) * 4
+        if offset + 4 > len(pixels):
+            raise SmokeError("pixel %d,%d outside the screen" % (x, y))
+        return tuple(pixels[offset:offset + 3])
+
+    def window_type(self):
+        dump = self.adb("shell", "dumpsys", "window", "windows")
+        for block in dump.split("Window #"):
+            if PACKAGE + "}" in block.split("\n", 1)[0]:
+                for line in block.splitlines():
+                    if "ty=" in line:
+                        return line.split("ty=", 1)[1].split()[0]
+        return None
+
+    def ui(self):
+        self.adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+        xml = self.adb("exec-out", "cat", "/sdcard/ui.xml")
+        return ET.fromstring(xml)
+
+    def bounds_of(self, resource_id, timeout=20):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                root = self.ui()
+            except ET.ParseError:
+                root = None
+            if root is not None:
+                for node in root.iter("node"):
+                    if node.get("resource-id", "").endswith("/" + resource_id):
+                        return parse_bounds(node.get("bounds"))
+            time.sleep(1)
+        raise SmokeError("no view with id %s" % resource_id)
+
+    def ui_has(self, resource_id):
+        try:
+            root = self.ui()
+        except ET.ParseError:
+            return False
+        return any(node.get("resource-id", "").endswith("/" + resource_id)
+                   for node in root.iter("node"))
+
+    def text_visible(self, text):
+        try:
+            root = self.ui()
+        except ET.ParseError:
+            return False
+        return any((node.get("text") or "") == text for node in root.iter("node"))
+
+
+def parse_bounds(bounds):
+    left, rest = bounds.strip("[]").split("][")
+    x1, y1 = (int(v) for v in left.split(","))
+    x2, y2 = (int(v) for v in rest.split(","))
+    return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+def wait_for(check, what, timeout=60):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = check()
+        if last:
+            return last
+        time.sleep(1)
+    raise SmokeError("timed out waiting for %s (last=%r)" % (what, last))
+
+
+def wait_for_pixel(device, x, y, predicate, what, timeout=20):
+    """Polls one pixel until predicate(pixel) holds, returning that pixel."""
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = device.pixel(x, y)
+        if predicate(last):
+            return last
+        time.sleep(0.5)
+    raise SmokeError("timed out waiting for %s at %d,%d (last=%r)" % (what, x, y, last))
+
+
+def step(name):
+    print("-- " + name, flush=True)
+
+
+def close(actual, expected, tolerance=6):
+    return all(abs(a - b) <= tolerance for a, b in zip(actual, expected))
+
+
+def run(device):
+    phone = device.phone
+
+    step("app launches and the cursor window is trusted")
+    phone.start()
+    wait_for(device.window_type, "the cursor window")
+    # A fresh install starts with the untrusted window and upgrades once the
+    # accessibility service connects, so give that a moment.
+    kind = wait_for(lambda: device.window_type() == "ACCESSIBILITY_OVERLAY" or None,
+                    "the trusted cursor window", timeout=60)
+    print("   window:", device.window_type())
+
+    width, height, _ = device.screen()
+    print("   screen: %dx%d" % (width, height))
+
+    step("MOVE puts an opaque cursor on the exact point")
+    x, y = width // 2, height // 2
+    phone.move(x, y)
+    time.sleep(0.5)
+    pixel = wait_for_pixel(device, x, y, lambda p: close(p, CURSOR_RGB), "the cursor pixel")
+    device.screenshot("move")
+    print("   pixel(%d,%d)=%s" % (x, y, pixel))
+
+    step("TRAIL draws and clears")
+    target = (width // 2, height // 4)
+    background = device.pixel(*target)
+    if close(background, CURSOR_RGB):
+        raise SmokeError("background at %s already looks like the cursor" % (target,))
+    phone.trail([(x, y), target])
+    time.sleep(0.5)
+    drawn = wait_for_pixel(device, target[0], target[1],
+                           lambda p: not close(p, background), "the trail")
+    device.screenshot("trail")
+    phone.clear_trail()
+    time.sleep(0.5)
+    wait_for_pixel(device, target[0], target[1], lambda p: close(p, background), "the trail to clear")
+    print("   trail pixel: %s -> %s" % (drawn, background))
+
+    step("OPACITY changes how solid the cursor looks")
+    phone.opacity(100)
+    time.sleep(0.5)
+    solid = wait_for_pixel(device, x, y, lambda p: close(p, CURSOR_RGB), "the cursor at 100%")
+    phone.opacity(40)
+    time.sleep(0.5)
+    faded = wait_for_pixel(device, x, y, lambda p: p[0] < solid[0] - 30, "the cursor at 40%")
+    phone.opacity(100)
+    device.screenshot("opacity")
+    print("   100%%: %s   40%%: %s" % (solid, faded))
+
+    step("CLICK opens the drawer, KEY BACK closes it")
+    menu = device.bounds_of("btn_menu")
+    phone.click(*menu)
+    wait_for(lambda: device.ui_has("nav_display"), "the drawer")
+    device.screenshot("drawer")
+    phone.back()
+    wait_for(lambda: not device.ui_has("nav_display"), "the drawer to close")
+
+    step("TEXT types into the test field")
+    phone.click(*device.bounds_of("btn_menu"))          # the drawer is a menu, so reopen it
+    phone.click(*device.bounds_of("nav_keyboard"))
+    field = device.bounds_of("kb_test_field")
+    phone.click(*field)
+    message = "hello emulator"
+    phone.text(message)
+    wait_for(lambda: device.text_visible(message), "the typed text")
+    device.screenshot("text")
+    print("   typed:", message)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL"))
+    args = parser.parse_args()
+
+    device = Device(Phone(serial=args.serial))
+    try:
+        run(device)
+    except (SmokeError, PhoneError) as error:
+        try:
+            print("   screenshot:", device.screenshot("failure"), flush=True)
+        except Exception:
+            pass
+        print("SMOKE FAILED: %s" % error, file=sys.stderr)
+        return 1
+    print("SMOKE OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
