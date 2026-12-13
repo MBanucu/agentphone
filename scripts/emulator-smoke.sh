@@ -15,15 +15,16 @@ adb install --no-incremental -r "$APK"
 
 # A freshly installed package is not always picked up by the accessibility
 # manager until the device restarts, which would leave the service unbound.
-adb reboot
+adb reboot || true
+sleep 15                      # let it actually go down before waiting for it
 adb wait-for-device
-for _ in $(seq 60); do
+for _ in $(seq 120); do
     if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
         break
     fi
     sleep 2
 done
-sleep 5
+sleep 10                      # give the accessibility manager time to scan packages
 
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
