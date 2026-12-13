@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PKG=dev.agentphone
+SERVICE="$PKG/$PKG.TapListenerService"
 APK=build/agentphone.apk
 [ -f "$APK" ] || { echo "no APK at $APK - run ./build.sh first" >&2; exit 1; }
 
@@ -15,16 +16,30 @@ adb install -r "$APK"
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
 
-# Stop the app first, then toggle accessibility: writing the list on an already
-# running app often leaves the service unbound, and force-stopping afterwards
-# would drop the binding it just made.
+# The service must be enabled before the app starts, and the app must not be
+# force-stopped afterwards or the binding is dropped.
 adb shell am force-stop "$PKG"
-sleep 1
-adb shell settings put secure accessibility_enabled 0
-sleep 1
-adb shell settings put secure enabled_accessibility_services "$PKG/$PKG.TapListenerService"
-sleep 1
-adb shell settings put secure accessibility_enabled 1
+
+enable_accessibility() {
+    adb shell settings put secure accessibility_enabled 0
+    adb shell settings put secure enabled_accessibility_services "$SERVICE"
+    adb shell settings put secure accessibility_enabled 1
+}
+
+value() {
+    adb shell settings get secure "$1" | tr -d '\r'
+}
+
+enable_accessibility
 sleep 2
+if [ "$(value enabled_accessibility_services)" != "$SERVICE" ]; then
+    echo "accessibility setting did not stick, retrying for user 0"
+    adb shell settings put --user 0 secure enabled_accessibility_services "$SERVICE"
+    adb shell settings put --user 0 secure accessibility_enabled 1
+    sleep 2
+fi
+
+echo "accessibility_enabled=$(value accessibility_enabled)"
+echo "enabled_accessibility_services=$(value enabled_accessibility_services)"
 
 python3 scripts/emulator_smoke.py
