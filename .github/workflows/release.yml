@@ -43,10 +43,9 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
 
       - name: Build
-        env:
-          ANDROID_JAR: ${{ env.ANDROID_HOME }}/platforms/android-34/android.jar
-          PATH: ${{ env.ANDROID_HOME }}/build-tools/34.0.0:${{ env.PATH }}
         run: |
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
           chmod +x build.sh
           ./build.sh
           aapt dump badging build/agentphone.apk | head -1
