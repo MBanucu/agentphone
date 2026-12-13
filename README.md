@@ -20,8 +20,10 @@ agent is pointing, trace a path before a swipe, and confirm a tap landed where i
 ## Requirements
 
 - Android 8.0+ (API 26), a stylus/tablet or phone form factor.
-- Wireless debugging (or `adb tcpip`) enabled, so the app can reach `adbd` on `127.0.0.1`.
-  The app discovers the port and remembers it; it also scans the adbd port range on first use.
+- A reachable `adbd` on `127.0.0.1`: either wireless debugging (paired once from the phone's
+  developer options) or an emulator, where adbd already listens in plaintext on 5555. The app
+  tries 5555 first when that port accepts connections without authorisation, then the cached
+  wireless port, then scans the adbd port range.
 - One-time setup: overlay permission and the accessibility service (see [Install](#install)).
 
 The accessibility service is what makes the app more than a pointer: taps, typing, swipes and

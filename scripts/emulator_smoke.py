@@ -168,6 +168,17 @@ class Device:
         return any(node.get("resource-id", "").endswith("/" + resource_id)
                    for node in root.iter("node"))
 
+    def text_prefix(self, prefix):
+        try:
+            root = self.ui()
+        except ET.ParseError:
+            return None
+        for node in root.iter("node"):
+            text = (node.get("text") or "").strip()
+            if text.startswith(prefix):
+                return text
+        return None
+
     def text_visible(self, text):
         try:
             root = self.ui()
@@ -288,6 +299,18 @@ def run(device):
     wait_for(lambda: device.text_visible(message), "the typed text")
     device.screenshot("text")
     print("   typed:", message)
+
+    # The Display page reads wm size and density over the app's own adb
+    # connection, which only exists for the plaintext guest port.
+    if device.guest_adb_5555():
+        step("Display page reads the device over the app's own adb connection")
+        phone.click(*device.bounds_of("btn_menu"))
+        phone.click(*device.bounds_of("nav_display"))
+        state = wait_for(lambda: device.text_prefix("Resolution:"), "the display state", timeout=40)
+        device.screenshot("display")
+        print("   state:", state.replace("\n", " "))
+    else:
+        print("-- skipping the Display page read: adbd is not on guest port 5555")
 
 
 def main():

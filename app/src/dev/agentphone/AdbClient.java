@@ -80,11 +80,17 @@ class AdbClient {
                     send(A_AUTH, AUTH_SIGNATURE, 0, sign(privateKeyBase64, m.payload));
                     sentSignature = true;
                 } else {
-                    byte[] pub = publicKeyBase64.getBytes("UTF-8");
-                    byte[] payload = Arrays.copyOf(pub, pub.length + 1);
-                    send(A_AUTH, AUTH_RSAPUBLICKEY, 0, payload);
+                    send(A_AUTH, AUTH_RSAPUBLICKEY, 0, publicKeyPayload(publicKeyBase64));
                 }
-                m = read();
+                try {
+                    m = read();
+                } catch (java.net.SocketTimeoutException e) {
+                    // Some adbd builds say nothing when they do not know the key
+                    // instead of asking again; offer the public key and wait.
+                    Log.w("AgentAdb", "no reply to the signature, sending the public key");
+                    send(A_AUTH, AUTH_RSAPUBLICKEY, 0, publicKeyPayload(publicKeyBase64));
+                    m = read();
+                }
                 continue;
             }
             throw new IOException("unexpected handshake message " + m.cmd);
@@ -98,6 +104,40 @@ class AdbClient {
             }
             socket.setSoTimeout(0);
         } catch (IOException ignored) {
+        }
+    }
+
+    /**
+     * True when the port speaks plaintext adb: it either connects straight away
+     * (no key checks) or asks for a key, which the client can sign with.
+     */
+    static boolean isAdbPort(String host, int port, int timeoutMs) {
+        Socket probe = new Socket();
+        try {
+            probe.connect(new InetSocketAddress(host, port), timeoutMs);
+            probe.setSoTimeout(timeoutMs);
+            probe.getOutputStream().write(
+                    packet(A_CNXN, A_VERSION, MAX_DATA, "host::agentphone\0".getBytes("UTF-8")));
+            probe.getOutputStream().flush();
+            byte[] head = new byte[24];
+            InputStream stream = probe.getInputStream();
+            int got = 0;
+            while (got < 24) {
+                int read = stream.read(head, got, 24 - got);
+                if (read < 0) {
+                    return false;
+                }
+                got += read;
+            }
+            int cmd = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            return cmd == A_CNXN || cmd == A_AUTH;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                probe.close();
+            } catch (IOException ignored) {
+            }
         }
     }
 
@@ -230,6 +270,12 @@ class AdbClient {
         public void close() throws IOException {
             source.close();
         }
+    }
+
+    /** adbd expects "<base64 key> <user>@<host>" as the public key payload. */
+    private static byte[] publicKeyPayload(String publicKeyBase64) {
+        byte[] key = (publicKeyBase64 + " agentphone@phone").getBytes(java.nio.charset.Charset.forName("UTF-8"));
+        return Arrays.copyOf(key, key.length + 1);
     }
 
     private static byte[] sign(String keyBase64, byte[] token) throws Exception {

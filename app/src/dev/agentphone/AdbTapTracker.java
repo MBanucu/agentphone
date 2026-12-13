@@ -47,6 +47,7 @@ class AdbTapTracker {
 
     private volatile boolean connected = false;
     private volatile String lastError = "";
+    private volatile int portInUse;
     private volatile boolean running = true;
     private AdbClient client;
     private AdbClient.ShellStream stream;
@@ -107,13 +108,16 @@ class AdbTapTracker {
                     } catch (Exception e) {
                         connected = false;
                         lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
+                        if (portInUse > 0) {
+                            notePortFailure(context, portInUse);
+                        }
                         Log.w("AgentAdb", "connect failed: " + lastError);
                     }
                     if (!running) {
                         return;
                     }
                     try {
-                        Thread.sleep(lastError.contains("no adb tls port") ? 60000 : 3000);
+                        Thread.sleep(lastError.contains("no adb port") ? 60000 : 3000);
                     } catch (InterruptedException e) {
                         return;
                     }
@@ -128,11 +132,13 @@ class AdbTapTracker {
         String[] key = loadOrCreateKey(context);
         int port = resolvePort(context);
         if (port <= 0) {
-            throw new java.io.IOException("no adb tls port (is wireless debugging on?)");
+            throw new java.io.IOException("no adb port (wireless debugging off, adbd 5555 unreachable?)");
         }
+        portInUse = port;
         client = new AdbClient(HOST, port, key[0], key[1]);
         stream = client.shell("getevent -lt " + TOUCH_DEVICE);
         connected = true;
+        portInUse = 0;
         lastError = "";
         Log.i("AgentAdb", "connected, reading " + TOUCH_DEVICE);
 
@@ -251,6 +257,12 @@ class AdbTapTracker {
     }
 
     /** Cached wireless debugging port, re-discovered by probing when stale. */
+    /**
+     * Port adbd falls back to when the device has no USB endpoint, as on an
+     * emulator. It is plaintext and, on images without adb key checks, free to use.
+     */
+    private static final int LEGACY_PORT = 5555;
+
     static int resolvePort(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(MainActivity.PREFS,
                 Context.MODE_PRIVATE);
@@ -261,12 +273,28 @@ class AdbTapTracker {
             }
             prefs.edit().remove("adb_wifi_port").apply();
         }
+        long failedAt = prefs.getLong("adb_5555_failed_at", 0);
+        boolean recentlyFailed = System.currentTimeMillis() - failedAt < 10 * 60 * 1000;
+        if (!recentlyFailed && AdbClient.isAdbPort(HOST, LEGACY_PORT, 700)) {
+            Log.i("AgentAdb", "using plaintext adbd on " + LEGACY_PORT);
+            return LEGACY_PORT;
+        }
         int found = scanForTlsPort();
         if (found > 0) {
             prefs.edit().putInt("adb_wifi_port", found).apply();
             Log.i("AgentAdb", "discovered adb tls port " + found);
         }
         return found;
+    }
+
+    /** Remembers that the plaintext port did not work, so it is not retried at once. */
+    static void notePortFailure(Context context, int port) {
+        if (port != LEGACY_PORT) {
+            return;
+        }
+        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .edit().putLong("adb_5555_failed_at", System.currentTimeMillis()).apply();
+        Log.w("AgentAdb", "plaintext port " + port + " refused, using wireless debugging for 10 min");
     }
 
     /** Probes the ephemeral port range in parallel for the port that offers STLS. */
