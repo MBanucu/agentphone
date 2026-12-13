@@ -91,6 +91,57 @@ class Device:
         return any("Bound services" in line and "label=Agent Phone" in line
                    for line in dump.splitlines())
 
+    def tap(self, x, y):
+        self.adb("shell", "input", "tap", str(x), str(y))
+
+    def dialog_root(self):
+        """Base of the adb authorisation dialog, or None when it is not showing."""
+        try:
+            root = self.ui()
+        except ET.ParseError:
+            return None
+        for node in root.iter("node"):
+            if (node.get("text") or "").startswith("Allow USB debugging"):
+                return root
+        return None
+
+    def answer_authorisation(self):
+        """Ticks 'always allow' and presses Allow; True when a dialog was answered."""
+        root = self.dialog_root()
+        if root is None:
+            return False
+
+        def find(text):
+            for node in root.iter("node"):
+                if (node.get("text") or "") == text:
+                    return node
+            return None
+
+        always = find("Always allow from this computer")
+        allow = find("Allow")
+        if always is None or allow is None:
+            raise SmokeError("unexpected authorisation dialog layout")
+        if always.get("checked") != "true":
+            self.tap(*parse_bounds(always.get("bounds")))
+            time.sleep(1)
+            root = self.dialog_root()
+            if root is None:
+                raise SmokeError("authorisation dialog vanished before Allow")
+            for node in root.iter("node"):
+                if (node.get("text") or "") == "Always allow from this computer" and node.get("checked") != "true":
+                    raise SmokeError("could not tick 'Always allow'")
+            for node in root.iter("node"):
+                if (node.get("text") or "") == "Allow":
+                    allow = node
+        self.tap(*parse_bounds(allow.get("bounds")))
+        return True
+
+    def agentadb_log(self):
+        try:
+            return self.adb("shell", "logcat", "-d", "-s", "AgentAdb:I")
+        except SmokeError:
+            return ""
+
     def guest_adb_5555(self):
         """Whether adbd listens on the guest's plaintext 5555 (legacy tcpip mode)."""
         table = self.adb("shell", "cat", "/proc/net/tcp", "/proc/net/tcp6")
@@ -223,12 +274,55 @@ def step(name):
     print("-- " + name, flush=True)
 
 
+def authorise_app_adb(device):
+    """Answers the app's 'Allow USB debugging?' dialog once.
+
+    A fresh install gets a new key, so the app's first connection to the
+    guest's adbd has to be authorised by the user. 'Always allow' writes the
+    key to adb_keys; a later connection must then be verified silently, which
+    is what the second half of this check asserts.
+    """
+    service = PACKAGE + "/.CursorService"
+    answered = False
+    for attempt in range(1, 4):
+        device.adb("shell", "am", "force-stop", PACKAGE)
+        device.adb("shell", "am", "start-foreground-service", "-n", service)
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            if device.answer_authorisation():
+                answered = True
+                break
+            time.sleep(1)
+        print("   attempt %d: dialog answered: %s" % (attempt, answered))
+        if answered:
+            break
+    if not answered and device.dialog_root() is None:
+        # adbd may trust the app's key already (re-install over an authorised
+        # install); the restart below still has to connect without a prompt.
+        print("   no dialog appeared, checking the restart anyway")
+
+    before = device.agentadb_log().count("connected, reading")
+    device.adb("shell", "am", "force-stop", PACKAGE)
+    device.adb("shell", "am", "start-foreground-service", "-n", service)
+    wait_for(lambda: device.agentadb_log().count("connected, reading") > before,
+             "the app's adb connection after a restart", timeout=45)
+    if device.dialog_root() is not None:
+        raise SmokeError("the same adb key was asked for authorisation again")
+    print("   reconnected after a restart without a dialog")
+
+
 def close(actual, expected, tolerance=6):
     return all(abs(a - b) <= tolerance for a, b in zip(actual, expected))
 
 
 def run(device):
     phone = device.phone
+
+    if device.guest_adb_5555():
+        step("the app's adb key is authorised once and then trusted")
+        authorise_app_adb(device)
+    else:
+        print("-- skipping the adb authorisation check: adbd is not on guest port 5555")
 
     step("app launches and shows the cursor window")
     phone.start()

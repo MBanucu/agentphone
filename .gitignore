@@ -5,3 +5,5 @@ debug.keystore
 *.idsig
 *.png
 artifacts/
+__pycache__/
+*.pyc

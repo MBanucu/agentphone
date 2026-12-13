@@ -108,9 +108,7 @@ class AdbTapTracker {
                     } catch (Exception e) {
                         connected = false;
                         lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
-                        if (portInUse > 0) {
-                            notePortFailure(context, portInUse);
-                        }
+
                         Log.w("AgentAdb", "connect failed: " + lastError);
                     }
                     if (!running) {
@@ -273,9 +271,12 @@ class AdbTapTracker {
             }
             prefs.edit().remove("adb_wifi_port").apply();
         }
-        long failedAt = prefs.getLong("adb_5555_failed_at", 0);
-        boolean recentlyFailed = System.currentTimeMillis() - failedAt < 10 * 60 * 1000;
-        if (!recentlyFailed && AdbClient.isAdbPort(HOST, LEGACY_PORT, 700)) {
+        // The plaintext port needs the phone to authorise our key, which means one
+        // dialog. Ask at most once per process so a refused prompt cannot turn into
+        // a dialog loop, and remember it once the phone has accepted the key.
+        boolean allowed = prefs.getBoolean("adb_5555_ok", false);
+        if ((allowed || !triedPlaintext) && AdbClient.isAdbPort(HOST, LEGACY_PORT, 700)) {
+            triedPlaintext = true;
             Log.i("AgentAdb", "using plaintext adbd on " + LEGACY_PORT);
             return LEGACY_PORT;
         }
@@ -287,14 +288,25 @@ class AdbTapTracker {
         return found;
     }
 
-    /** Remembers that the plaintext port did not work, so it is not retried at once. */
-    static void notePortFailure(Context context, int port) {
-        if (port != LEGACY_PORT) {
-            return;
+    /**
+     * Tries the plaintext port once, letting the phone ask the user to authorise
+     * this app's key. Called when a page needs the shell, not by the tap reader,
+     * so a refused prompt cannot turn into a dialog loop.
+     */
+    static boolean authorizePlaintextPort(Context context) {
+        try {
+            String[] key = loadOrCreateKey(context);
+            AdbClient client = new AdbClient(HOST, LEGACY_PORT, key[0], key[1], 60000);
+            client.close();
+            context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean("adb_5555_ok", true).apply();
+            triedPlaintext = true;
+            Log.i("AgentAdb", "plaintext port " + LEGACY_PORT + " authorised");
+            return true;
+        } catch (Exception e) {
+            Log.w("AgentAdb", "plaintext port " + LEGACY_PORT + " not authorised: " + e);
+            return false;
         }
-        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-                .edit().putLong("adb_5555_failed_at", System.currentTimeMillis()).apply();
-        Log.w("AgentAdb", "plaintext port " + port + " refused, using wireless debugging for 10 min");
     }
 
     /** Probes the ephemeral port range in parallel for the port that offers STLS. */
@@ -337,17 +349,27 @@ class AdbTapTracker {
         return found.get();
     }
 
+    private static final Object KEY_LOCK = new Object();
+    private static boolean triedPlaintext;
+
     static String[] loadOrCreateKey(Context context) throws Exception {
+        // Several threads ask for the key at once (tap reader and shell calls).
+        // Generating one each time made every connection a new, unauthorised key,
+        // which floods the phone with "Allow USB debugging?" dialogs.
+        synchronized (KEY_LOCK) {
         SharedPreferences prefs = context.getSharedPreferences(MainActivity.PREFS,
                 Context.MODE_PRIVATE);
         String priv = prefs.getString("adb_key_priv", null);
         String pub = prefs.getString("adb_key_pub", null);
-        if (priv == null || pub == null) {
-            String[] keys = AdbClient.generateKey();
-            prefs.edit().putString("adb_key_priv", keys[0])
-                    .putString("adb_key_pub", keys[1]).apply();
-            return keys;
+            if (priv == null || pub == null) {
+                String[] keys = AdbClient.generateKey();
+                prefs.edit().putString("adb_key_priv", keys[0])
+                        .putString("adb_key_pub", keys[1]).commit();
+                Log.i("AgentAdb", "generated adb key " + AdbClient.fingerprint(keys[1]));
+                return keys;
+            }
+            Log.i("AgentAdb", "stored adb key " + AdbClient.fingerprint(pub) + " blob " + pub.substring(0, 8) + "… len " + pub.length());
+            return new String[]{priv, pub};
         }
-        return new String[]{priv, pub};
     }
 }

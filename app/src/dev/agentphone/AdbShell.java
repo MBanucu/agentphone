@@ -17,6 +17,19 @@ class AdbShell {
 
     /** Combined stdout of the command, or null when adb is not reachable. */
     static String run(Context context, String command) {
+        String out = runOnce(context, command);
+        if (out != null) {
+            return out;
+        }
+        // Nothing reachable yet: this call came from a page the user opened, so
+        // it is the right moment to ask the phone to authorise the app's key.
+        if (AdbTapTracker.authorizePlaintextPort(context)) {
+            return runOnce(context, command);
+        }
+        return null;
+    }
+
+    private static String runOnce(Context context, String command) {
         AdbClient client = null;
         try {
             int port = AdbTapTracker.resolvePort(context);

@@ -65,6 +65,28 @@ done
 
 enabled || { echo "accessibility service could not be enabled" >&2; exit 1; }
 
+# Put adbd on the guest's own plaintext port so the app's in-app adb client has
+# something to talk to. It still has to be authorised; emulator_smoke.py
+# answers that dialog once and checks a later restart is not asked again.
+listens_on_5555() {
+    adb shell cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep ":15B3" | grep -q " 0A "
+}
+
+if ! listens_on_5555; then
+    echo "restarting adbd on guest port 5555"
+    adb tcpip 5555 || true
+    for _ in $(seq 30); do
+        adb wait-for-device
+        listens_on_5555 && break
+        sleep 1
+    done
+fi
+if listens_on_5555; then
+    echo "adbd listens on the guest's 5555"
+else
+    echo "warning: adbd is not on the guest's 5555, the app's adb checks will be skipped"
+fi
+
 echo "accessibility_enabled=$(value accessibility_enabled)"
 echo "enabled_accessibility_services=$(value enabled_accessibility_services)"
 

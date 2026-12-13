@@ -13,7 +13,6 @@ import java.nio.ByteOrder;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
-import java.security.Signature;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Arrays;
@@ -46,9 +45,14 @@ class AdbClient {
 
     AdbClient(String host, int port, String privateKeyBase64, String publicKeyBase64)
             throws Exception {
+        this(host, port, privateKeyBase64, publicKeyBase64, 15000);
+    }
+
+    AdbClient(String host, int port, String privateKeyBase64, String publicKeyBase64,
+              int handshakeTimeoutMs) throws Exception {
         socket = new Socket();
         socket.connect(new InetSocketAddress(host, port), 4000);
-        socket.setSoTimeout(15000);
+        socket.setSoTimeout(handshakeTimeoutMs);
         Log.i("AgentAdb", "socket connected to " + host + ":" + port);
         in = new DataInputStream(new java.io.BufferedInputStream(socket.getInputStream()));
         out = socket.getOutputStream();
@@ -64,7 +68,7 @@ class AdbClient {
             // the usual protocol inside the encrypted stream.
             send(A_STLS, A_VERSION, 0, new byte[0]);
             javax.net.ssl.SSLSocket ssl = AdbTls.wrap(socket, host, port, privateKeyBase64);
-            ssl.setSoTimeout(15000);
+            ssl.setSoTimeout(handshakeTimeoutMs);
             tlsSocket = ssl;
             in = new DataInputStream(new java.io.BufferedInputStream(ssl.getInputStream()));
             out = ssl.getOutputStream();
@@ -82,15 +86,13 @@ class AdbClient {
                 } else {
                     send(A_AUTH, AUTH_RSAPUBLICKEY, 0, publicKeyPayload(publicKeyBase64));
                 }
-                try {
-                    m = read();
-                } catch (java.net.SocketTimeoutException e) {
-                    // Some adbd builds say nothing when they do not know the key
-                    // instead of asking again; offer the public key and wait.
-                    Log.w("AgentAdb", "no reply to the signature, sending the public key");
-                    send(A_AUTH, AUTH_RSAPUBLICKEY, 0, publicKeyPayload(publicKeyBase64));
-                    m = read();
-                }
+                // After the signature adbd either asks again (the key is unknown,
+                // so send it and let the phone show its prompt) or says nothing
+                // while the user decides on the prompt it is already showing. Do
+                // not send the key unprompted: a second auth request while a
+                // prompt is pending is skipped, and the answered prompt then no
+                // longer belongs to this connection.
+                m = read();
                 continue;
             }
             throw new IOException("unexpected handshake message " + m.cmd);
@@ -278,12 +280,49 @@ class AdbClient {
         return Arrays.copyOf(key, key.length + 1);
     }
 
+    /**
+     * Signs the 20-byte auth token the way adb does: the token is treated as an
+     * already computed SHA-1 digest, so it is placed in the PKCS#1 block behind
+     * the SHA-1 DigestInfo header and encrypted, without hashing it again.
+     * "SHA1withRSA" would hash the token again and adbd rejects that signature.
+     */
     private static byte[] sign(String keyBase64, byte[] token) throws Exception {
         RSAPrivateKey key = (RSAPrivateKey) keyFromBase64(keyBase64);
-        Signature sig = Signature.getInstance("SHA1withRSA");
-        sig.initSign(key);
-        sig.update(token);
-        return sig.sign();
+        final byte[] digestInfo = {
+                0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
+                0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14};
+        int size = (key.getModulus().bitLength() + 7) / 8;
+        int padding = size - 3 - digestInfo.length - token.length;
+        byte[] block = new byte[size];
+        block[0] = 0x00;
+        block[1] = 0x01;
+        for (int i = 0; i < padding; i++) {
+            block[2 + i] = (byte) 0xff;
+        }
+        block[2 + padding] = 0x00;
+        System.arraycopy(digestInfo, 0, block, 3 + padding, digestInfo.length);
+        System.arraycopy(token, 0, block, 3 + padding + digestInfo.length, token.length);
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("RSA/ECB/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key);
+        return cipher.doFinal(block);
+    }
+
+    /** The key fingerprint Android shows in its authorisation dialog. */
+    static String fingerprint(String publicKeyBase64) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("MD5")
+                    .digest(Base64.getDecoder().decode(publicKeyBase64));
+            StringBuilder out = new StringBuilder();
+            for (byte b : digest) {
+                if (out.length() > 0) {
+                    out.append(':');
+                }
+                out.append(String.format("%02X", b));
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return "unknown";
+        }
     }
 
     /** Generates a 2048-bit key pair and returns {privatePkcs8Base64, adbPublicBase64}. */
