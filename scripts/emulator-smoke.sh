@@ -11,7 +11,7 @@ APK=build/agentphone.apk
 
 adb wait-for-device
 adb uninstall "$PKG" >/dev/null 2>&1 || true
-adb install -r "$APK"
+adb install --no-incremental -r "$APK"
 
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
@@ -40,6 +40,7 @@ if [ "$(value enabled_accessibility_services)" != "$SERVICE" ]; then
 fi
 
 echo "accessibility_enabled=$(value accessibility_enabled)"
+adb shell logcat -d -s AccessibilityManagerService:* -t 40 | tail -25
 echo "enabled_accessibility_services=$(value enabled_accessibility_services)"
 
 python3 scripts/emulator_smoke.py
