@@ -73,13 +73,40 @@ class Device:
         return tuple(pixels[offset:offset + 3])
 
     def window_type(self):
+        """Type of the cursor window, ignoring the app's activity window."""
         dump = self.adb("shell", "dumpsys", "window", "windows")
         for block in dump.split("Window #"):
-            if PACKAGE + "}" in block.split("\n", 1)[0]:
-                for line in block.splitlines():
-                    if "ty=" in line:
-                        return line.split("ty=", 1)[1].split()[0]
+            # The dump titles look like "Window{8b8a3c6 u0 dev.agentphone}:".
+            title = block.split("\n", 1)[0].strip().rstrip(":")
+            # The cursor window is titled "<pkg>}"; the activity appends a class name.
+            if not title.endswith(PACKAGE + "}"):
+                continue
+            for line in block.splitlines():
+                if "ty=" in line:
+                    return line.split("ty=", 1)[1].split()[0]
         return None
+
+    def accessibility_bound(self):
+        dump = self.adb("shell", "dumpsys", "accessibility")
+        return any("Bound services" in line and "label=Agent Phone" in line
+                   for line in dump.splitlines())
+
+    def diagnostics(self):
+        lines = []
+        try:
+            lines.append("accessibility bound: %s" % self.accessibility_bound())
+        except Exception as error:
+            lines.append("accessibility: %s" % error)
+        try:
+            lines.append("cursor window: %s" % self.window_type())
+        except Exception as error:
+            lines.append("window: %s" % error)
+        try:
+            lines.append("logcat:")
+            lines.append(self.adb("shell", "logcat", "-d", "-s", "AgentCursor:*", "-t", "40"))
+        except Exception as error:
+            lines.append("logcat: %s" % error)
+        return "\n".join(lines)
 
     def ui(self):
         self.adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
