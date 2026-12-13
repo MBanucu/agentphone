@@ -97,6 +97,10 @@ SS_URL=${SCREENSTREAM_URL:-https://github.com/MBanucu/screenstream/releases/down
 # Debug output: screenstream records the emulator's screen to an MP4 while the
 # smoke runs, so a failed pixel check can be watched instead of guessed at.
 # Best effort - a broken recorder must not fail the smoke test itself.
+ss() {
+    adb shell content call --uri "$SS_AUTH" --method "$@"
+}
+
 screenstream_start() {
     [ "${USE_SCREENSTREAM:-1}" = "1" ] || return 0
     local apk
@@ -111,21 +115,31 @@ screenstream_start() {
     fi
     # Headless consent: this app-op lets the platform answer for the dialog.
     adb shell appops set --uid "$SS_PKG" PROJECT_MEDIA allow >/dev/null 2>&1 || true
-    # One call starts the capture and the recording; asking for them separately
-    # races, because `record` restarts a capture it finds mid-initialisation.
     adb shell am start -W -n "$SS_PKG/io.github.mbanucu.screenstream.ScreenStreamActivity" \
-        --ez record true --ei scale 2 --ei port 0 --ei encoded_port 0 >/dev/null 2>&1 || true
+        --ei scale 2 --ei port 0 --ei encoded_port 0 >/dev/null 2>&1 || true
+    ss start --extra port:i:0 --extra encoded_port:i:0 | sed 's/^/screenstream: /' || true
+    # `record` restarts a capture that has not produced a frame yet, and that
+    # second start is what used to fail to open its MP4.
+    for _ in $(seq 20); do
+        ss status | grep -Eq 'frames_looked=([2-9]|[0-9]{2,})' && break
+        sleep 1
+    done
+    ss record | sed 's/^/screenstream: /' || true
     sleep 2
-    adb shell content call --uri "$SS_AUTH" --method status | sed 's/^/screenstream: /' || true
+    if ss status | grep -q 'recording=-'; then
+        echo "screenstream: recording did not start, asking once more"
+        ss record | sed 's/^/screenstream: /' || true
+        sleep 2
+    fi
     adb shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
 }
 
 screenstream_stop() {
     [ "${USE_SCREENSTREAM:-1}" = "1" ] || return 0
-    adb shell content call --uri "$SS_AUTH" --method recording 2>/dev/null | sed 's/^/screenstream: /' || true
+    ss recording 2>/dev/null | sed 's/^/screenstream: /' || true
     mkdir -p artifacts/screenstream
     adb pull "/sdcard/Android/data/$SS_PKG/files/recordings/." artifacts/screenstream/ >/dev/null 2>&1 || true
-    adb shell content call --uri "$SS_AUTH" --method stop >/dev/null 2>&1 || true
+    ss stop >/dev/null 2>&1 || true
     adb shell appops set --uid "$SS_PKG" PROJECT_MEDIA default >/dev/null 2>&1 || true
     ls -l artifacts/screenstream 2>/dev/null || true
 }
