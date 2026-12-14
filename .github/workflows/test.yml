@@ -51,6 +51,7 @@ jobs:
           export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
           chmod +x build.sh
           ./build.sh
+          ./build.sh tester
 
       - name: Enable KVM
         run: |

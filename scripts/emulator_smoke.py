@@ -533,6 +533,9 @@ def run(device, log):
     print("   pixel(%d,%d)=%s" % (x, y, pixel))
 
     step("TRAIL draws and clears")
+    # Re-assert the surface: the app's own window can come back to the front
+    # between steps, and this check compares against the background it samples.
+    device.blank_surface()
     target = (width // 2, height // 4)
     background = device.pixel(*target)
     if not close(background, blank, tolerance=2):
