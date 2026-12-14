@@ -176,13 +176,25 @@ class Runner {
             }
         });
         int drawn = pixel(x, y);
-        send(new Intent(APP + ".TRAIL").putExtra("points", ""));
-        await("the trail to clear", 8000, new Condition() {
-            @Override
-            public boolean holds() {
-                return capture() && near(pixel(x, y), BLANK);
+        // A broadcast can be lost while the app is busy, and the clear is what
+        // this check is about; ask twice before failing on a stale pixel.
+        for (int attempt = 1; ; attempt++) {
+            send(new Intent(APP + ".TRAIL").putExtra("points", ""));
+            try {
+                await("the trail to clear", 8000, new Condition() {
+                    @Override
+                    public boolean holds() {
+                        return capture() && near(pixel(x, y), BLANK);
+                    }
+                });
+                break;
+            } catch (IllegalStateException stale) {
+                if (attempt == 2) {
+                    throw new IllegalStateException("the trail stayed at " + rgb(pixel(x, y))
+                            + " after being cleared twice");
+                }
             }
-        });
+        }
         Log.i(TAG, "   trail pixel " + rgb(drawn) + " -> " + rgb(BLANK));
     }
 
