@@ -60,17 +60,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The image and a booted AVD are the slow part of this job, so both are
-      # cached: the emulator saves a snapshot when it is killed at the end of a
-      # run, and the next run resumes from it instead of booting Android again.
-      # Bump the key when the image or emulator options change.
+      # The image and a booted AVD are cached, so a run can resume from the
+      # snapshot the previous run wrote instead of booting Android again. The
+      # snapshot is saved explicitly below: a headless emulator counts as "do
+      # not save on exit" and writes nothing when it is killed. Bump the key
+      # when the image or emulator options change; it is immutable once saved.
       - name: Cache system image and boot snapshot
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ${{ env.ANDROID_SDK_ROOT }}/system-images
             ~/.android/avd
-          key: emulator-api34-google_apis-x86_64-v1
+          key: emulator-api34-google_apis-x86_64-v2
 
       - name: Smoke test on the emulator
         run: |
@@ -88,10 +89,12 @@ jobs:
               -k "system-images;android-34;google_apis;x86_64" -d pixel_6
           fi
           ls -l "$ANDROID_AVD_HOME" | head
-          if [ -f "$HOME/.android/avd/$AVD.avd/snapshots/default_boot/snapshot.pb" ]; then
-            echo "booting from the cached snapshot"
+          SNAPSHOT_DIR="$ANDROID_AVD_HOME/$AVD.avd/snapshots/default_boot"
+          if [ -f "$SNAPSHOT_DIR/snapshot.pb" ]; then
+            echo "boot: a cached snapshot is on disk"
+            ls -l "$SNAPSHOT_DIR"
           else
-            echo "no snapshot yet: a cold boot saves one for the next run"
+            echo "boot: no snapshot yet, this run cold boots and saves one"
           fi
           nohup emulator -avd "$AVD" -no-window -no-audio -no-boot-anim -no-metrics \
             -gpu swiftshader_indirect -netdelay none -netspeed full >emulator.log 2>&1 &
@@ -104,6 +107,14 @@ jobs:
             sleep 2
           done
           [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] || { tail -40 emulator.log; exit 1; }
+          # Say which of the two happened, so a run that silently stopped
+          # restoring the snapshot is visible in the log rather than merely slower.
+          if grep -q "Loading snapshot 'default_boot'" emulator.log &&
+             ! grep -q "Failed to load snapshot" emulator.log; then
+            echo "boot: resumed from the snapshot"
+          else
+            echo "boot: cold booted"
+          fi
           # The action this replaced did the same; a tester click landing mid-animation
           # would otherwise be timing dependent.
           adb shell settings put global window_animation_scale 0
@@ -132,12 +143,45 @@ jobs:
             > artifacts/diagnostics/recordings.txt 2>&1 || true
           ls -l artifacts/diagnostics
 
-      - name: Kill the emulator and save its snapshot
+      # Headless the emulator treats itself as "do not save on exit", so the
+      # snapshot the cache is supposed to carry is written here instead. The
+      # save runs in the emulator, not in adb, so wait for the files to appear
+      # and stop growing before the cache upload copies them.
+      - name: Save the boot snapshot and stop the emulator
         if: always()
         run: |
+          set -uo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          SNAPSHOT_DIR="$HOME/.android/avd/test.avd/snapshots/default_boot"
+          adb emu avd snapshot save default_boot || echo "snapshot save request failed"
+          previous=-1
+          stable=0
+          for _ in $(seq 120); do
+            size=$(du -sb "$SNAPSHOT_DIR" 2>/dev/null | cut -f1)
+            size=${size:-0}
+            if [ -f "$SNAPSHOT_DIR/snapshot.pb" ] && [ "$size" = "$previous" ]; then
+              stable=$((stable + 1))
+              [ "$stable" -ge 2 ] && break
+            else
+              stable=0
+            fi
+            previous=$size
+            sleep 1
+          done
+          echo "snapshot directory:"
+          ls -l "$SNAPSHOT_DIR" || true
+          du -sh "$SNAPSHOT_DIR" 2>/dev/null || true
+          grep -aiE "saving snapshot|Saved snapshot|snapshot save|Not saving state" emulator.log | tail -5 || true
+          if [ ! -f "$SNAPSHOT_DIR/snapshot.pb" ]; then
+            echo "the snapshot was not written; the next run will cold boot again"
+            exit 1
+          fi
           adb emu kill || true
-          sleep 5
+          # The emulator must not delete the snapshot it just wrote on the way out.
+          if [ ! -f "$SNAPSHOT_DIR/snapshot.pb" ]; then
+            echo "the snapshot disappeared when the emulator was killed"
+            exit 1
+          fi
 
       - name: Upload screenshots
         if: always()
