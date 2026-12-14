@@ -164,6 +164,7 @@ class Runner {
     }
 
     private void trail() {
+        ensureBlank();
         final int x = width / 2;
         final int y = height / 4;
         Intent trail = new Intent(APP + ".TRAIL")
@@ -199,6 +200,7 @@ class Runner {
     }
 
     private void opacity() {
+        ensureBlank();
         final int x = width / 2;
         final int y = height / 2;
         send(new Intent(APP + ".OPACITY").putExtra("opacity", 40));
@@ -227,6 +229,9 @@ class Runner {
         click(menu);
         if (service().expect(Pattern.compile("TYPE_VIEW_CLICKED .*text=☰"), since, 5000) == null) {
             throw new IllegalStateException("the menu click produced no accessibility event");
+        }
+        if (awaitNodeById("the drawer", 3000, "nav_display") == null) {
+            click(menu);        // a gesture that lands while the window settles is lost
         }
         require(awaitNodeById("the drawer", 5000, "nav_display"), "the drawer");
         send(new Intent(APP + ".KEY").putExtra("key", "BACK"));
@@ -289,6 +294,26 @@ class Runner {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         awaitWindow(APP);
         sleep(250);            // let the first frame settle before a click lands on it
+    }
+
+    /**
+     * Makes sure the tester's surface is the thing on screen.
+     *
+     * The app under test has windows of its own and the system can bring its task
+     * forward; a trail or opacity check compares against the surface's colour, so
+     * its precondition is that the surface is what is showing.
+     */
+    private void ensureBlank() {
+        if (capture() && near(pixel(width / 8, height / 8), BLANK)) {
+            return;
+        }
+        openBlank();
+        await("the blank surface", 15000, new Condition() {
+            @Override
+            public boolean holds() {
+                return capture() && near(pixel(width / 8, height / 8), BLANK);
+            }
+        });
     }
 
     /** Waits until the active window belongs to `packageName`, not the caller's. */

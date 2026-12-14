@@ -31,6 +31,8 @@ fi
 
 # Explicit component: some ROMs drop implicit broadcasts to background apps,
 # and -f 0x20 (include stopped packages) covers a freshly installed tester.
+# A shade or dialog covering the screen would leave the tester with no app window.
+adb_ shell cmd statusbar collapse >/dev/null 2>&1 || true
 adb_ logcat -c
 adb_ shell am broadcast -f 0x20 -n "$TESTER/.TesterReceiver" -a "$TESTER.RUN" >/dev/null
 start=$(date +%s)
