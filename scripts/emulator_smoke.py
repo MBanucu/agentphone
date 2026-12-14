@@ -169,7 +169,18 @@ class Device:
                  "'%s'" % BLANK_COLOR)
         wait_for(lambda: "BlankActivity" in self.adb("shell", "dumpsys", "window", "windows"),
                  "the blank surface", timeout=20)
-        return BLANK_RGB
+        # dumpsys lists a window as soon as it is added, before its first frame
+        # is composited, so a screenshot taken now can still show the activity
+        # underneath. Wait for the colour itself.
+        width, height, _ = self.screen()
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if close(self.pixel(width // 8, height // 8), BLANK_RGB, tolerance=2):
+                return BLANK_RGB
+            time.sleep(0.2)
+        raise SmokeError("the blank surface never painted %r; %d,%d is still %r"
+                         % (BLANK_RGB, width // 8, height // 8,
+                            self.pixel(width // 8, height // 8)))
 
     def dialog_root(self):
         """Base of the adb authorisation dialog, or None when it is not showing."""
