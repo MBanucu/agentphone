@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.agentphone.tester"
+    android:versionCode="1"
+    android:versionName="1.0.0">
+
+    <!-- Screenshots through the accessibility service need API 30. -->
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="28" />
+
+    <!-- Exempts the tester from background activity start limits, so it can
+         open the app under test without adb. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <application
+        android:label="Agent Phone Tester"
+        android:debuggable="false"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <!-- The homogeneous surface the cursor is measured on. Exported so the
+             adb-driven smoke test can open the same surface the in-app tester
+             uses. -->
+        <activity
+            android:name=".BlankActivity"
+            android:exported="true"
+            android:label="Agent Phone Tester (blank)"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout" />
+
+        <!-- Observes the app under test: events, gestures, screenshots. -->
+        <service
+            android:name=".TesterService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/tester_service" />
+        </service>
+
+        <!-- adb shell am broadcast -a dev.agentphone.tester.RUN -->
+        <receiver
+            android:name=".TesterReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.agentphone.tester.RUN" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

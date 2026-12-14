@@ -41,6 +41,14 @@ maybe_reboot
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
 
+# The pixel checks run on the tester app's blank surface, so it has to be here.
+TESTER_PKG=dev.agentphone.tester
+TESTER_APK=build/agentphone-tester.apk
+[ -f "$TESTER_APK" ] || ./build.sh tester >/dev/null
+adb uninstall "$TESTER_PKG" >/dev/null 2>&1 || true
+adb install --no-incremental -r "$TESTER_APK"
+adb shell appops set "$TESTER_PKG" SYSTEM_ALERT_WINDOW allow
+
 # Writing the settings is not enough on a fresh emulator: the accessibility
 # manager sometimes misses the newly installed package, so check that it really
 # enabled the service and retry (with a reboot) when it did not.

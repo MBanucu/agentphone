@@ -187,7 +187,14 @@ soft keyboard popping up over the screen.
 python3 -m unittest discover -s client -v     # client command building, fake adb, no device
 scripts/emulator-smoke.sh                     # installs, grants, drives the app, checks pixels
 python3 scripts/emulator_smoke.py --serial 127.0.0.1:5555   # no reinstall
+scripts/tester.sh                             # builds both APKs and runs the on-device tester
 ```
+
+The tester is a second app (`tester/`, package `dev.agentphone.tester`), not code inside this one:
+its accessibility service observes the UI and takes screenshots, and it drives the app through the
+broadcast API, so a run is one broadcast plus one logcat read. It ends with `SELF-TEST OK` or
+`SELF-TEST FAILED (n check(s))` under the `Tester` tag. Enabling it means naming both services in
+`enabled_accessibility_services`, colon-separated, or the app's cursor loses its overlay.
 
 `emulator-smoke.sh` uninstalls and reinstalls first; running `emulator_smoke.py`
 by itself checks the install the phone already has. On a phone whose adbd asks

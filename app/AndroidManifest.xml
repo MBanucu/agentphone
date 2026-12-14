@@ -28,14 +28,6 @@
             </intent-filter>
         </activity>
 
-        <!-- A plain surface for pixel checks; launched by the test suite. -->
-        <activity
-            android:name=".BlankActivity"
-            android:exported="true"
-            android:label="Agent Phone (blank)"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-            android:configChanges="orientation|screenSize|screenLayout" />
-
         <service
             android:name=".CursorService"
             android:exported="true" />

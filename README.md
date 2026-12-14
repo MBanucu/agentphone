@@ -161,6 +161,16 @@ drawer, and `TEXT` lands in the test field. It sets the opacity to 100 before th
 because the app remembers the last opacity and a phone left at 0% draws an invisible cursor.
 Screenshots are written to `artifacts/`.
 
+`tester/` builds a second APK, `agentphone-tester`, which is the test itself running on the phone: it
+has its own accessibility service (events, gestures and `takeScreenshot`) and drives the app through
+the same broadcast API, so a whole run costs two adb calls — one broadcast to start it, one logcat
+read for the verdict — instead of one per step, and the pixel checks come from screenshots the
+platform composites on the GPU rather than from `adb exec-out screencap`. The blank surface the
+pixel checks use lives in that app, so nothing test-only ships in the app being measured.
+`scripts/tester.sh` builds both APKs, installs them, enables both accessibility services (the
+setting replaces the list, so both must be named), runs the tester and prints the verdict; a run
+takes about 8 seconds on a phone.
+
 CI (`.github/workflows/test.yml`) runs the unit tests on every push to `main` and the smoke test on
 an API 34 x86_64 emulator. The app's own adb connection is covered there when the guest's
 plaintext 5555 is listening: the smoke test clears the app's data so it has to generate a new key,

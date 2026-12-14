@@ -1,4 +1,4 @@
-package dev.agentphone;
+package dev.agentphone.tester;
 
 import android.app.Activity;
 import android.graphics.Color;
@@ -8,14 +8,17 @@ import android.view.WindowManager;
 
 /**
  * A plain, full-screen surface for pixel checks: one colour edge to edge, no
- * title, no status bar, no navigation bar. The cursor overlay draws on top of
- * it, so a screenshot has exactly one background colour and whatever the test
- * asked the cursor to draw.
+ * title, no status bar, no navigation bar. The app under test's cursor draws on
+ * top of it, so a screenshot has exactly one background colour and whatever the
+ * test asked the cursor to draw.
  *
- *   adb shell am start -n dev.agentphone/.BlankActivity --es color "#ff101010"
+ * The tester owns the surface because it owns the test: nothing test-only ships
+ * in the app being measured.
+ *
+ *   adb shell am start -n dev.agentphone.tester/.BlankActivity --es color "#ff101010"
  *
  * `color` takes "#rrggbb" or "#aarrggbb"; an unreadable value falls back to the
- * default. This activity exists for tests and does nothing else.
+ * default.
  */
 public class BlankActivity extends Activity {
     static final int DEFAULT_COLOR = 0xff101010;

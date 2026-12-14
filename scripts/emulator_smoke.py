@@ -26,7 +26,9 @@ from agentphone import Phone, PhoneError  # noqa: E402
 
 PACKAGE = "dev.agentphone"
 ACCESSIBILITY_SERVICE = PACKAGE + "/.TapListenerService"
-BLANK_ACTIVITY = PACKAGE + "/.BlankActivity"
+# The blank surface lives in the tester app, so nothing test-only ships in the
+# app the checks measure.
+BLANK_ACTIVITY = "dev.agentphone.tester/.BlankActivity"
 # The colour BlankActivity paints edge to edge, and the one value it is
 # requested with; #ff101010 is far from CURSOR_RGB, so a stray pixel cannot be
 # mistaken for the cursor.

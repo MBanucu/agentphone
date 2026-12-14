@@ -4,9 +4,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# ./build.sh        builds the app
+# ./build.sh tester builds the tester app that drives it from inside the phone
+APP="${1:-app}"
+case "$APP" in
+    app) NAME=agentphone ;;
+    tester) NAME=agentphone-tester ;;
+    *) echo "usage: $0 [app|tester]" >&2; exit 2 ;;
+esac
+
 SDK_JAR="${ANDROID_JAR:-.build/android-34-ext12/android.jar}"
 OUT=build
-APK="$OUT/agentphone.apk"
+APK="$OUT/$NAME.apk"
 KS=debug.keystore
 KS_ALIAS=agentphone
 
@@ -21,25 +30,26 @@ done
     exit 1
 }
 
-rm -rf "$OUT"
+# Only this app's intermediates: building the tester must not delete the app.
+rm -rf "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/app-unsigned.apk" "$OUT/classes.dex"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
 # Resources -> R.java, then compile, then dex.
 aapt package -f -m \
     -J "$OUT/gen" \
-    -M app/AndroidManifest.xml \
-    -S app/res \
+    -M "$APP/AndroidManifest.xml" \
+    -S "$APP/res" \
     -I "$SDK_JAR"
 javac -source 8 -target 8 -nowarn \
     -classpath "$SDK_JAR" \
     -d "$OUT/classes" \
-    $(find app/src "$OUT/gen" -name '*.java')
+    $(find "$APP/src" "$OUT/gen" -name '*.java')
 d8 --lib "$SDK_JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 
 # Package, align, sign.
 aapt package -f -F "$OUT/app-unsigned.apk" \
-    -M app/AndroidManifest.xml \
-    -S app/res \
+    -M "$APP/AndroidManifest.xml" \
+    -S "$APP/res" \
     -I "$SDK_JAR"
 cp "$OUT/dex/classes.dex" "$OUT/classes.dex"
 ( cd "$OUT" && aapt add app-unsigned.apk classes.dex >/dev/null )
