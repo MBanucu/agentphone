@@ -363,6 +363,10 @@ def run(device):
 
     step("MOVE puts an opaque cursor on the exact point")
     x, y = width // 2, height // 2
+    # The app remembers the last opacity, so a phone whose slider was left at 0
+    # draws an invisible cursor: make the precondition explicit instead of
+    # depending on the state of the last install.
+    phone.opacity(100)
     phone.move(x, y)
     time.sleep(0.5)
     pixel = wait_for_pixel(device, x, y, lambda p: close(p, CURSOR_RGB), "the cursor pixel")

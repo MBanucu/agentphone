@@ -4,7 +4,9 @@ Wraps the app's adb broadcast control surface so an agent can drive a phone:
 
     from agentphone import Phone
 
-    phone = Phone()                 # first device adb sees
+    phone = Phone(serial="127.0.0.1:5555")  # or Phone() for the only device
+    phone.start()                   # launch the app so the cursor service is up
+    phone.opacity(100)              # the remembered opacity may be 0: invisible dot
     phone.move(720, 1600)           # put the cursor on a point
     phone.click(160, 300)           # tap it
     phone.text("hello")             # type into the focused field
@@ -30,6 +32,12 @@ __all__ = ["Phone", "PhoneError"]
 Point = Tuple[int, int]
 
 
+def _is_usb(row: dict) -> bool:
+    """Whether a row is a USB transport rather than TCP or an emulator."""
+    serial = row["serial"]
+    return "usb" in row or (":" not in serial and not serial.startswith("emulator-"))
+
+
 class PhoneError(RuntimeError):
     """An adb command failed, or no device was reachable."""
 
@@ -42,20 +50,28 @@ class Phone:
     def __init__(self, serial: Optional[str] = None, adb: Optional[str] = None) -> None:
         """Bind to a device.
 
-        serial: adb serial (e.g. "127.0.0.1:5555"). Omitted means the only or
-                default device.
+        serial: adb serial (e.g. "127.0.0.1:5555"). Omitted means the only
+                attached device, including a phone that adb lists twice (USB
+                plus wireless debugging): the same phone's transports are
+                grouped and one is chosen, because adb itself refuses to pick.
         adb:    path to the adb binary. Omitted means whatever is on PATH.
         """
         self.serial = serial
         self.adb = adb or shutil.which("adb") or "adb"
+        self._resolved = False
 
     # -- plumbing ---------------------------------------------------------
 
     def _run(self, *args: str) -> str:
+        if not self.serial:
+            self._select_transport()
         command = [self.adb]
         if self.serial:
             command += ["-s", self.serial]
         command += list(args)
+        return self._invoke(command)
+
+    def _invoke(self, command: list) -> str:
         try:
             done = subprocess.run(command, capture_output=True, text=True)
         except FileNotFoundError as exc:
@@ -63,6 +79,55 @@ class Phone:
         if done.returncode != 0:
             raise PhoneError(done.stderr.strip() or f"{' '.join(command)} failed")
         return done.stdout.strip()
+
+    def _select_transport(self) -> None:
+        """Name a transport when adb lists one phone more than once.
+
+        A phone with wireless debugging on appears as a USB or TCP entry plus
+        its wireless port, and adb then refuses every command with "more than
+        one device/emulator". Group what `adb devices -l` reports by
+        model/device, and use the only group's preferred transport: a ready
+        (`device`) one first, USB before TCP. One transport is left to adb, and
+        two different phones are an error rather than a guess.
+        """
+        if self._resolved:
+            return
+        rows = self._devices()
+        self._resolved = True
+        groups: dict = {}
+        for row in rows:
+            if row.get("model"):
+                key = (row["model"], row.get("device", ""))
+            else:
+                key = (row["serial"],)
+            groups.setdefault(key, []).append(row)
+        if len(groups) > 1:
+            listed = ", ".join(f"{r['serial']} ({r.get('state', '?')})" for r in rows)
+            raise PhoneError(
+                f"more than one device is attached: {listed}. Choose one with "
+                'Phone(serial="...").'
+            )
+        if len(groups) == 1:
+            entries = next(iter(groups.values()))
+            if len(entries) > 1:
+                ready = [row for row in entries if row.get("state") == "device"] or entries
+                usb = [row for row in ready if _is_usb(row)]
+                self.serial = (usb or ready)[0]["serial"]
+
+    def _devices(self) -> list:
+        """`adb devices -l` as property rows, in adb's order."""
+        rows = []
+        for line in self._invoke([self.adb, "devices", "-l"]).splitlines():
+            line = line.strip()
+            if not line or line.startswith("List of devices") or line.startswith("*"):
+                continue
+            parts = line.split()
+            row = {"serial": parts[0], "state": parts[1] if len(parts) > 1 else ""}
+            for part in parts[2:]:
+                key, _, value = part.partition(":")
+                row[key] = value
+            rows.append(row)
+        return rows
 
     def _broadcast(self, action: str, **extras: object) -> None:
         args = ["shell", "am", "broadcast", "-a", f"{self.PACKAGE}.{action}"]

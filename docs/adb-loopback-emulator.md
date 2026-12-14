@@ -1,5 +1,7 @@
 # adb over TCP on 127.0.0.1:5555 inside an emulator guest
-Research note for Agent Phone (`dev.agentphone`), 2026-12-13. No app code changed.
+Research note for Agent Phone (`dev.agentphone`), 2026-12-13. No app code changed by
+this note; the fourth bottom-line bullet was rewritten on 2026-12-14, after the app
+gained the plaintext path the original text said was missing.
 
 ## Bottom line
 - **Yes.** adbd in an Android emulator guest can listen on TCP 5555, and a process
@@ -11,11 +13,17 @@ Research note for Agent Phone (`dev.agentphone`), 2026-12-13. No app code change
 - **Port 5555 is legacy `tcpip` mode and is plaintext**, even on Android 11+.
   TLS applies only to the separate wireless-debugging TLSServer on a random
   ephemeral port. [Documented]
-- **Agent Phone as written will not use 5555**: `AdbTapTracker.resolvePort()`
-  only accepts ports that answer with `A_STLS`, and scans only 32768-60999
-  (`AdbTapTracker.java`). 5555 answers `A_AUTH` (or accepts immediately).
-  `AdbClient` itself does have a plaintext auth path, so only port selection
-  blocks it. Using 5555 needs an app change, or a TLS wireless-debugging port.
+- **Agent Phone uses 5555 when nothing speaks TLS.** `AdbTapTracker.resolvePort()`
+  takes the cached wireless-debugging port while it still greets with `A_STLS`,
+  else plaintext 5555 when `AdbClient.isAdbPort()` gets `A_CNXN` or `A_AUTH` back
+  from it, else it scans 32768-60999 for a TLS port (`AdbTapTracker.java`). The
+  plaintext attempt runs once per process and only from a page that needs the
+  shell (`AdbShell.run` → `authorizePlaintextPort`), so the first Display or
+  Debug read is what raises the on-device "Allow USB debugging?" dialog; the
+  answer is remembered as `adb_5555_ok`. Measured on a retail XPLORE_2 whose
+  adbd listens on 5555: logcat shows `plaintext port 5555 authorised` and
+  `using plaintext adbd on 5555`, and the Display page read
+  `Resolution: 1440x3200 Density: 640` over it.
 
 ## Is 5555 already listening?
 AOSP `daemon/main.cpp` (Android 14 and main): if `service.adb.listen_addrs` is
@@ -78,6 +86,9 @@ do not rely on a one-shot property unless it is the default.
   ```
   Without root, the only alternative is accepting the on-device "Allow USB
   debugging?" dialog, which a headless `-no-window` CI run cannot do reliably.
+- On a retail phone (`ro.adb.secure=1`) the plaintext path needs exactly that
+  dialog once: *Always allow* writes this app's key to `adb_keys`, and the app
+  records `adb_5555_ok` so later reads reconnect without asking.
 
 ## TLS: does Android 11+ apply to 5555?
 No. AOSP `docs/dev/adb_wifi.md` states the legacy `tcpip` socket "greets all
@@ -104,14 +115,18 @@ A playstore image makes 5555 possible but not unattended-friendly.
 the `tcpip:5555` service request over an already-authenticated TLS connection
 (no root). Its API 35 emulator test notes the guest's adbd already owns 5555,
 and falls back to `adb reverse tcp:5555 tcp:15555` only to expose *some*
-listener; that reverse path is a dummy forward, not adb. This is the pattern
-Agent Phone could use after pairing: connect TLS, send `tcpip:5555`, reconnect
-plaintext to `127.0.0.1:5555` (and teach `resolvePort` to accept it).
+listener; that reverse path is a dummy forward, not adb. Agent Phone's port
+selection already accepts a 5555 that is up; the `tcpip:5555` request is still
+the way to *create* one from inside the guest without root, by connecting to
+the paired TLS port first and reconnecting plaintext afterwards.
 
 ## Confidence
 - **Documented/high:** property precedence and default listeners; plaintext
   legacy 5555 vs TLS wireless port; `tcpip:` service command; image build
-  variants and `adb root`; current app only accepts `A_STLS` in 32768-60999.
+  variants and `adb root`; the app's port order (cached TLS port, plaintext
+  5555, then a 32768-60999 TLS scan).
+- **Measured 2026-12-14:** the plaintext 5555 path on a retail XPLORE_2 — one
+  authorisation, then `Resolution`/`Density` read over it.
 - **Medium-high:** API 34 `google_apis` has a real guest `0.0.0.0:5555`
   listener by default. Source says yes; only API 35 was independently measured.
 - **Unverified here:** the exact CI AVD (API 34, `google_apis`, x86_64) was not

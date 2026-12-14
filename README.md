@@ -8,8 +8,9 @@ the real phone — through the accessibility service and through its own adb con
 exposes the device settings an agent usually needs to "set up" a phone (screen size, density,
 developer-option toggles, status bar), so setup and interaction happen from the same tool.
 
-The app talks to `adbd` directly over the loopback TLS socket. No Termux, no helper script on the
-host, no companion server: install the APK and it is self-contained.
+The app talks to `adbd` directly over loopback — the wireless-debugging TLS port, or the legacy
+plaintext 5555. No Termux, no helper script on the host, no companion server: install the APK and
+it is self-contained.
 
 ## Why a visible cursor
 
@@ -20,10 +21,15 @@ agent is pointing, trace a path before a swipe, and confirm a tap landed where i
 ## Requirements
 
 - Android 8.0+ (API 26), a stylus/tablet or phone form factor.
-- A reachable `adbd` on `127.0.0.1`: either wireless debugging (paired once from the phone's
-  developer options) or an emulator, where adbd already listens in plaintext on 5555. The app
-  tries 5555 first when that port accepts connections without authorisation, then the cached
-  wireless port, then scans the adbd port range.
+- A reachable `adbd` on `127.0.0.1`, for the Display and Debug pages: wireless debugging
+  (paired once from the phone's developer options) or the legacy plaintext port 5555, which an
+  emulator exposes by default and a phone gets from `adb tcpip 5555`. The app uses the cached
+  wireless port while it still answers with a TLS greeting, otherwise plaintext 5555 when
+  something adb-like is listening there, otherwise it scans 32768-60999 for the
+  wireless-debugging port. The plaintext port needs this app's key authorised once: the first
+  Display or Debug read raises the phone's "Allow USB debugging?" dialog, and *Always allow*
+  means it reconnects silently afterwards. With no adbd on loopback those two pages stay empty
+  and everything else still works.
 - One-time setup: overlay permission and the accessibility service (see [Install](#install)).
 
 The accessibility service is what makes the app more than a pointer: taps, typing, swipes and
@@ -72,9 +78,12 @@ adb shell am broadcast -a $PKG.OPACITY --ei opacity 100
 ```
 
 Launching the app starts the cursor service, unless the cursor was hidden with HIDE on the
-Cursor page; `Phone.start()` in the Python client does this for you. After an app update,
-re-run `install.sh`: the accessibility service does not rebind by itself. `MOVE`/`TRAIL`/`OPACITY` only need
-the app process; `CLICK`/`TEXT`/`SWIPE`/`KEY` need the accessibility service bound.
+Cursor page; `Phone.start()` in the Python client does this for you. The app also remembers the
+opacity you last chose, so a phone whose slider was left at 0% starts with a cursor that moves
+but cannot be seen: send `OPACITY` 100 (or `phone.opacity(100)`) before you rely on the dot in
+a screenshot. After an app update, re-run `install.sh`: the accessibility service does not rebind
+by itself. `MOVE`/`TRAIL`/`OPACITY` only need the app process; `CLICK`/`TEXT`/`SWIPE`/`KEY` need
+the accessibility service bound.
 
 Reading the phone state goes through the app's own adb connection, so it works without root and
 without a bridge: the Display and Debug pages show `wm size`, `wm density`, and the values of the
@@ -89,8 +98,9 @@ dependencies beyond `adb` on PATH.
 import sys; sys.path.insert(0, "client")
 from agentphone import Phone
 
-phone = Phone()                      # or Phone(serial="127.0.0.1:5555")
+phone = Phone(serial="127.0.0.1:5555")   # or Phone() for the only phone
 phone.start()                        # launch the app so the cursor service is up
+phone.opacity(100)                   # the saved opacity may be 0, which hides the dot
 phone.move(720, 1600)
 phone.trail([(720, 1600), (720, 1000)])   # preview a swipe
 phone.clear_trail()
@@ -101,7 +111,12 @@ phone.swipe(720, 2500, 720, 1000, duration=300)
 phone.opacity(100)
 ```
 
-Every method raises `agentphone.PhoneError` if adb fails or no device is reachable.
+Every method raises `agentphone.PhoneError` if adb fails or no device is reachable. `Phone()`
+takes the only attached phone, and a phone that `adb devices` lists twice — a host transport plus
+wireless debugging — is narrowed to one of its transports instead of failing with
+`adb: more than one device/emulator`: a ready transport first, USB before TCP. Two *different*
+phones attached at once raise `PhoneError` rather than guessing, so name the one you mean with
+`serial`. The choice is made by the first command, so `phone.serial` is still `None` until then.
 
 ## What is in the app
 
@@ -114,8 +129,8 @@ Every method raises `agentphone.PhoneError` if adb fails or no device is reachab
 
 Two pieces do the real work:
 
-- `AdbClient` / `AdbShell` — minimal adb protocol client (TLS over loopback, CNXN/AUTH/OPEN/WRTE),
-  used for shell commands and for reading the digitizer.
+- `AdbClient` / `AdbShell` — minimal adb protocol client (TLS or plaintext adbd over loopback,
+  CNXN/AUTH/OPEN/WRTE), used for shell commands and for reading the digitizer.
 - `AdbTapTracker` — reads `getevent -lt /dev/input/event4` so the cursor can follow a real finger
   or stylus, and `TapListenerService` — the accessibility service that clicks, types, swipes and
   presses keys, and that hosts the trusted overlay window.
@@ -142,12 +157,15 @@ python3 -m unittest discover -s client -v
 overlay and accessibility, and runs `scripts/emulator_smoke.py`. That test drives the app through
 the broadcast API and checks pixels: the cursor window is trusted, `MOVE` puts an opaque dot on the
 exact point, `TRAIL` draws and clears, `OPACITY` changes the dot, `CLICK`/`BACK` open and close the
-drawer, and `TEXT` lands in the test field. Screenshots are written to `artifacts/`.
+drawer, and `TEXT` lands in the test field. It sets the opacity to 100 before the cursor checks,
+because the app remembers the last opacity and a phone left at 0% draws an invisible cursor.
+Screenshots are written to `artifacts/`.
 
 CI (`.github/workflows/test.yml`) runs the unit tests on every push to `main` and the smoke test on
-an API 34 x86_64 emulator. What the emulator cannot cover: the app's own adb connection (Display
-and Debug pages) and following a real finger or stylus, because those need a loopback adbd with
-wireless debugging and this device's digitizer node respectively.
+an API 34 x86_64 emulator. The app's own adb connection is covered there when the guest's
+plaintext 5555 is listening: the smoke test authorises the app's key once and then reads the
+Display page. What the emulator cannot cover is following a real finger or stylus, which needs
+this device's digitizer node.
 
 ## Limitations
 
@@ -155,7 +173,9 @@ wireless debugging and this device's digitizer node respectively.
   non-accessibility overlay is capped at 80% opacity by Android 12+.
 - The digitizer path is device specific (`/dev/input/event4`); change `TOUCH_DEVICE` in
   `AdbTapTracker` for other hardware.
-- Wireless debugging must stay on for the in-app adb connection to work.
+- The in-app adb connection (Display and Debug pages) needs adbd reachable on `127.0.0.1`:
+  wireless debugging left on, or plaintext 5555 with this app's key authorised once. Without
+  one of those the two pages stay empty; the cursor and the input broadcasts are unaffected.
 
 ## License
 

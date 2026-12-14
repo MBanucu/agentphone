@@ -22,6 +22,11 @@ if [ -n "$FAKE_ADB_FAIL" ]; then
     echo "adb: device offline" >&2
     exit 1
 fi
+if [ "$1" = "devices" ]; then
+    printf 'List of devices attached\\n'
+    [ -n "$FAKE_ADB_DEVICES" ] && printf '%s\\n' "$FAKE_ADB_DEVICES"
+    exit 0
+fi
 exit 0
 """
 
@@ -37,11 +42,30 @@ class ClientTestCase(unittest.TestCase):
         self.log = os.path.join(self.tmp.name, "calls.log")
         os.environ["FAKE_ADB_LOG"] = self.log
         os.environ.pop("FAKE_ADB_FAIL", None)
+        self.set_devices("emulator-5554 device product:sdk model:Pixel device:generic transport_id:1")
         self.phone = Phone(adb=self.adb)
 
-    def calls(self):
+    def set_devices(self, *lines):
+        """What the fake adb reports from `devices -l`."""
+        os.environ["FAKE_ADB_DEVICES"] = "\n".join(lines)
+
+    def raw_calls(self):
+        """One list of argv per adb invocation."""
+        calls = []
+        current = []
         with open(self.log) as handle:
-            return [line.strip() for line in handle if line.strip() != "---"]
+            for line in handle:
+                line = line.rstrip("\n")
+                if line == "---":
+                    calls.append(current)
+                    current = []
+                elif line:
+                    current.append(line)
+        return [call for call in calls if call]
+
+    def calls(self):
+        """Every adb argument, minus the `devices -l` probe used to resolve one."""
+        return [arg for call in self.raw_calls() if call[0] != "devices" for arg in call]
 
     def broadcast(self, action, *extras):
         """Expected argv for one broadcast, starting after `shell am broadcast -a`."""
@@ -136,6 +160,54 @@ class ClientTestCase(unittest.TestCase):
     def test_missing_adb_surfaces_as_phone_error(self):
         with self.assertRaises(PhoneError):
             Phone(adb=os.path.join(self.tmp.name, "nope")).move(1, 2)
+
+    # -- one phone, two transports ---------------------------------------
+
+    def test_one_phone_listed_twice_picks_one_transport(self):
+        self.set_devices(
+            "127.0.0.1:5555 device product:XPLORE2_EEA model:XPLORE_2 device:XPLORE2 transport_id:2",
+            "emulator-5554 device product:XPLORE2_EEA model:XPLORE_2 device:XPLORE2 transport_id:427",
+        )
+        self.phone.move(1, 2)
+        self.assertEqual(self.calls()[:2], ["-s", "127.0.0.1:5555"])
+
+    def test_usb_is_preferred_over_the_other_transport(self):
+        self.set_devices(
+            "emulator-5554 device product:sdk model:Pixel device:generic transport_id:2",
+            "R58M12345 device usb:1-1 product:pixel model:Pixel device:generic transport_id:3",
+        )
+        self.phone.key("HOME")
+        self.assertEqual(self.calls()[:2], ["-s", "R58M12345"])
+
+    def test_offline_transport_is_not_preferred(self):
+        self.set_devices(
+            "R58M12345 offline product:pixel model:Pixel device:generic transport_id:3",
+            "127.0.0.1:5555 device product:pixel model:Pixel device:generic transport_id:4",
+        )
+        self.phone.key("HOME")
+        self.assertEqual(self.calls()[:2], ["-s", "127.0.0.1:5555"])
+
+    def test_two_different_phones_is_an_error(self):
+        self.set_devices(
+            "R58M12345 device product:pixel model:Pixel device:sailfish",
+            "emulator-5554 device product:sdk model:XPLORE_2 device:XPLORE2",
+        )
+        with self.assertRaises(PhoneError) as caught:
+            self.phone.move(1, 2)
+        self.assertIn("R58M12345", str(caught.exception))
+        self.assertIn("emulator-5554", str(caught.exception))
+        self.assertEqual(self.raw_calls(), [["devices", "-l"]])
+
+    def test_one_transport_is_left_to_adb(self):
+        self.set_devices("127.0.0.1:5555 device product:XPLORE2_EEA model:XPLORE_2 device:XPLORE2")
+        self.phone.move(1, 2)
+        self.assertEqual(self.calls()[0], "shell")
+
+    def test_explicit_serial_skips_the_device_probe(self):
+        Phone(serial="R58M12345", adb=self.adb).move(1, 2)
+        self.assertEqual(self.raw_calls(), [["-s", "R58M12345", "shell", "am", "broadcast",
+                                             "-a", "dev.agentphone.MOVE", "--ei", "x", "1",
+                                             "--ei", "y", "2"]])
 
 
 if __name__ == "__main__":
