@@ -12,9 +12,11 @@ can be looked at afterwards.
 
 import argparse
 import os
+import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -24,6 +26,12 @@ from agentphone import Phone, PhoneError  # noqa: E402
 
 PACKAGE = "dev.agentphone"
 ACCESSIBILITY_SERVICE = PACKAGE + "/.TapListenerService"
+BLANK_ACTIVITY = PACKAGE + "/.BlankActivity"
+# The colour BlankActivity paints edge to edge, and the one value it is
+# requested with; #ff101010 is far from CURSOR_RGB, so a stray pixel cannot be
+# mistaken for the cursor.
+BLANK_COLOR = "#ff101010"
+BLANK_RGB = (16, 16, 16)
 # dumpsys prints the window type by name on some images and as the number on
 # others (2032 is TYPE_ACCESSIBILITY_OVERLAY).
 TRUSTED_WINDOW_TYPES = ("ACCESSIBILITY_OVERLAY", "2032")
@@ -76,6 +84,17 @@ class Device:
             raise SmokeError("pixel %d,%d outside the screen" % (x, y))
         return tuple(pixels[offset:offset + 3])
 
+    def pixels(self, points):
+        """Several pixels from one screencap, for sampling a whole surface."""
+        width, height, data = self.screen()
+        out = []
+        for x, y in points:
+            offset = (y * width + x) * 4
+            if offset + 4 > len(data):
+                raise SmokeError("pixel %d,%d outside the screen" % (x, y))
+            out.append(tuple(data[offset:offset + 3]))
+        return out
+
     def window_type(self):
         """Type of the cursor window, ignoring the app's activity window."""
         dump = self.adb("shell", "dumpsys", "window", "windows")
@@ -108,8 +127,49 @@ class Device:
             time.sleep(2)
         return False
 
+    def forget_app_key(self):
+        """Clears the app's data so its next connection uses a new adb key.
+
+        The key is generated once and kept in the app's own prefs
+        (`adb_key_priv`/`adb_key_pub`), and the app is not debuggable, so
+        `pm clear` is the only way to drop it. That also unbinds the
+        accessibility service and resets the saved opacity and page, which the
+        caller re-establishes.
+        """
+        out = self.adb("shell", "pm", "clear", PACKAGE)
+        if "Success" not in out:
+            raise SmokeError("could not clear the app's data: %s" % out.strip())
+
     def tap(self, x, y):
         self.adb("shell", "input", "tap", str(x), str(y))
+
+    def focused_window(self):
+        """The line `dumpsys window` reports as the focused window."""
+        for line in self.adb("shell", "dumpsys", "window").splitlines():
+            if "mCurrentFocus" in line:
+                return line
+        return ""
+
+    def show_app(self):
+        """Bring the app's own UI back over the blank surface."""
+        self.adb("shell", "am", "start", "--activity-clear-top", "-n",
+                 PACKAGE + "/.MainActivity")
+        wait_for(lambda: "MainActivity" in self.focused_window(),
+                 "the app's own window", timeout=20)
+
+    def blank_surface(self):
+        """Open the app's plain full-screen surface and return its colour.
+
+        Pixel checks want one background colour everywhere: no title bar, no
+        status bar, no navigation bar, nothing but the cursor the test asked
+        the app to draw.
+        """
+        # The device shell treats an unquoted '#' as a comment, so quote the value.
+        self.adb("shell", "am", "start", "-n", BLANK_ACTIVITY, "--es", "color",
+                 "'%s'" % BLANK_COLOR)
+        wait_for(lambda: "BlankActivity" in self.adb("shell", "dumpsys", "window", "windows"),
+                 "the blank surface", timeout=20)
+        return BLANK_RGB
 
     def dialog_root(self):
         """Base of the adb authorisation dialog, or None when it is not showing."""
@@ -266,6 +326,73 @@ def parse_bounds(bounds):
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
+class Logcat:
+    """The app's own log lines, read as they arrive.
+
+    The app logs one line when a command is applied (`AgentInput: move 720,1600`,
+    `click 160,300 completed`, `type 11 chars ok=true`) and one per accessibility
+    event that carries a payload (`AgentEvent: TYPE_VIEW_CLICKED ...
+    text=KEYBOARD`). Waiting for those turns fixed sleeps and view-tree polls
+    into waits on the event itself. The reader is a thread over a long-lived
+    `adb logcat`, so a wait costs no adb call at all.
+    """
+
+    TAGS = ("AgentInput:I", "AgentEvent:I", "AgentCursor:I")
+
+    def __init__(self, device):
+        self.device = device
+        self.lines = []
+        self.changed = threading.Condition()
+        device.adb("logcat", "-b", "main", "-c")
+        command = [device.phone.adb]
+        if device.serial:
+            command += ["-s", device.serial]
+        command += ["logcat", "-v", "epoch", "-s"] + list(self.TAGS)
+        self.proc = subprocess.Popen(command, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True)
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            with self.changed:
+                self.lines.append(line.rstrip("\n"))
+                self.changed.notify_all()
+
+    def mark(self):
+        with self.changed:
+            return len(self.lines)
+
+    def expect(self, pattern, timeout=20, since=None):
+        """The first line at or after `since` matching `pattern`."""
+        rx = re.compile(pattern)
+        index = self.mark() if since is None else since
+        deadline = time.time() + timeout
+        while True:
+            with self.changed:
+                pending = self.lines[index:]
+                index += len(pending)
+            for line in pending:
+                if rx.search(line):
+                    return line
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            with self.changed:
+                self.changed.wait(min(remaining, 0.5))
+        raise SmokeError("timed out waiting for %r in the app's log; last lines:\n    %s"
+                         % (pattern, "\n    ".join(self.recent())))
+
+    def recent(self, count=5):
+        """The last lines, without the logcat prefix, for a failure message."""
+        with self.changed:
+            return [re.sub(r"^\S+\s+\d+\s+\d+\s+[IWED]\s+", "", line)
+                    for line in self.lines[-count:]]
+
+    def close(self):
+        self.proc.terminate()
+
+
 def wait_for(check, what, timeout=60, quiet=False):
     deadline = time.time() + timeout
     last = None
@@ -296,38 +423,27 @@ def step(name):
 
 
 def authorise_app_adb(device):
-    """Answers the app's 'Allow USB debugging?' dialog once.
+    """Forgets the app's adb key, then answers the dialog that causes.
 
-    A fresh install gets a new key, so on an image that asks for one the app's
-    first connection to the guest's adbd has to be authorised by the user.
-    'Always allow' writes the key to adb_keys; a later connection must then be
-    verified silently, which is what the second half of this check asserts.
+    The key is wiped first, so this check does not depend on what an earlier run
+    left in adb_keys: the app generates a new one, adbd has never seen it, and
+    has to ask. 'Always allow' writes that key to adb_keys; a later connection
+    must then be verified silently, which is what the second half of this check
+    asserts.
 
     `ro.adb.secure=0` (the `google_apis` default) means adbd takes any key, so
-    there is no dialog to answer. Polling for one anyway costs three 25-second
-    timeouts, all of them guaranteed to end in "no dialog appeared"; read the
-    property instead and go straight to the restart check.
+    there is no dialog to answer and no key worth forgetting; read the property
+    and go straight to the restart check.
     """
     service = PACKAGE + "/.CursorService"
-    answered = False
     if device.secure_adbd():
-        for attempt in range(1, 4):
-            device.adb("shell", "am", "force-stop", PACKAGE)
-            device.adb("shell", "am", "start-foreground-service", "-n", service)
-            deadline = time.time() + 25
-            while time.time() < deadline:
-                if device.answer_authorisation():
-                    answered = True
-                    break
-                time.sleep(1)
-            print("   attempt %d: dialog answered: %s" % (attempt, answered), flush=True)
-            if answered:
-                break
-        if not answered and device.dialog_root() is None:
-            # adbd may trust the app's key already (re-install over an
-            # authorised install); the restart below still has to connect
-            # without a prompt.
-            print("   no dialog appeared, checking the restart anyway", flush=True)
+        device.forget_app_key()
+        device.adb("shell", "am", "start-foreground-service", "-n", service)
+        if not wait_for(device.answer_authorisation, "the authorisation dialog",
+                        timeout=25, quiet=True):
+            raise SmokeError("the app's key was cleared, but no 'Allow USB debugging?' "
+                             "dialog appeared; is the screen unlocked?")
+        print("   dialog answered, the new key ticked as always allowed", flush=True)
     else:
         print("   ro.adb.secure=0: adbd takes any key, nothing to answer", flush=True)
 
@@ -352,7 +468,7 @@ def close(actual, expected, tolerance=6):
     return all(abs(a - b) <= tolerance for a, b in zip(actual, expected))
 
 
-def run(device):
+def run(device, log):
     phone = device.phone
 
     if device.guest_adb_5555():
@@ -363,9 +479,11 @@ def run(device):
 
     step("app launches and shows the cursor window")
     phone.start()
+    # The window may already be attached before this run starts (install.sh
+    # launches the app), so this one is read rather than waited for; a fresh
+    # install starts untrusted and upgrades once the accessibility service
+    # connects.
     wait_for(device.window_type, "the cursor window")
-    # A fresh install starts with the untrusted window and upgrades once the
-    # accessibility service connects; some images never bind it.
     trusted = bool(wait_for(
         lambda: device.window_type() in TRUSTED_WINDOW_TYPES or None,
         "the trusted cursor window", timeout=45, quiet=True))
@@ -374,14 +492,29 @@ def run(device):
     width, height, _ = device.screen()
     print("   screen: %dx%d" % (width, height))
 
+    step("the pixel checks run on a blank surface")
+    blank = device.blank_surface()
+    samples = [(width // 8, height // 8), (width // 2, height // 8), (7 * width // 8, height // 8),
+               (width // 8, height // 2), (7 * width // 8, height // 2),
+               (width // 8, 7 * height // 8), (width // 2, 7 * height // 8),
+               (7 * width // 8, 7 * height // 8)]
+    for (px, py), sample in zip(samples, device.pixels(samples)):
+        if not close(sample, blank, tolerance=2):
+            raise SmokeError("the blank surface is not one colour: %d,%d is %r, not %r"
+                             % (px, py, sample, blank))
+    print("   blank:", blank)
+
     step("MOVE puts an opaque cursor on the exact point")
     x, y = width // 2, height // 2
     # The app remembers the last opacity, so a phone whose slider was left at 0
     # draws an invisible cursor: make the precondition explicit instead of
     # depending on the state of the last install.
+    marked = log.mark()
     phone.opacity(100)
+    log.expect(r"opacity 100", since=marked)
+    marked = log.mark()
     phone.move(x, y)
-    time.sleep(0.5)
+    log.expect(r"move %d,%d" % (x, y), since=marked)
     pixel = wait_for_pixel(device, x, y, lambda p: close(p, CURSOR_RGB), "the cursor pixel")
     device.screenshot("move")
     print("   pixel(%d,%d)=%s" % (x, y, pixel))
@@ -389,26 +522,33 @@ def run(device):
     step("TRAIL draws and clears")
     target = (width // 2, height // 4)
     background = device.pixel(*target)
-    if close(background, CURSOR_RGB):
-        raise SmokeError("background at %s already looks like the cursor" % (target,))
+    if not close(background, blank, tolerance=2):
+        raise SmokeError("background at %s is %r, not the blank surface %r"
+                         % (target, background, blank))
+    marked = log.mark()
     phone.trail([(x, y), target])
-    time.sleep(0.5)
+    log.expect(r"trail points=2", since=marked)
     drawn = wait_for_pixel(device, target[0], target[1],
                            lambda p: not close(p, background), "the trail")
     device.screenshot("trail")
+    marked = log.mark()
     phone.clear_trail()
-    time.sleep(0.5)
+    log.expect(r"trail points=0", since=marked)
     wait_for_pixel(device, target[0], target[1], lambda p: close(p, background), "the trail to clear")
     print("   trail pixel: %s -> %s" % (drawn, background))
 
     step("OPACITY changes how solid the cursor looks")
+    marked = log.mark()
     phone.opacity(100)
-    time.sleep(0.5)
+    log.expect(r"opacity 100", since=marked)
     solid = wait_for_pixel(device, x, y, lambda p: close(p, CURSOR_RGB), "the cursor at 100%")
+    marked = log.mark()
     phone.opacity(40)
-    time.sleep(0.5)
+    log.expect(r"opacity 40", since=marked)
     faded = wait_for_pixel(device, x, y, lambda p: p[0] < solid[0] - 30, "the cursor at 40%")
+    marked = log.mark()
     phone.opacity(100)
+    log.expect(r"opacity 100", since=marked)
     device.screenshot("opacity")
     print("   100%%: %s   40%%: %s" % (solid, faded))
 
@@ -418,20 +558,36 @@ def run(device):
                          "accessibility service is not bound" % device.window_type())
 
     step("CLICK opens the drawer, KEY BACK closes it")
+    device.show_app()                                   # leave the blank surface
     menu = device.bounds_of("btn_menu")
+    marked = log.mark()
     phone.click(*menu)
+    log.expect(r"click %d,%d completed" % menu, since=marked)
     wait_for(lambda: device.ui_has("nav_display"), "the drawer")
     device.screenshot("drawer")
+    marked = log.mark()
     phone.back()
+    log.expect(r"key BACK ok=true", since=marked)
     wait_for(lambda: not device.ui_has("nav_display"), "the drawer to close")
 
     step("TEXT types into the test field")
-    phone.click(*device.bounds_of("btn_menu"))          # the drawer is a menu, so reopen it
+    menu = device.bounds_of("btn_menu")
+    marked = log.mark()
+    phone.click(*menu)                                  # the drawer is a menu, so reopen it
+    log.expect(r"click %d,%d completed" % menu, since=marked)
+    marked = log.mark()
     phone.click(*device.bounds_of("nav_keyboard"))
+    log.expect(r"TYPE_VIEW_CLICKED .*text=KEYBOARD", since=marked)
     field = device.bounds_of("kb_test_field")
+    marked = log.mark()
     phone.click(*field)
+    log.expect(r"click %d,%d completed" % field, since=marked)
     message = "hello emulator"
+    marked = log.mark()
     phone.text(message)
+    # ACTION_SET_TEXT does not echo back as a TYPE_VIEW_TEXT_CHANGED event, so
+    # the app's own completion line is the event to wait for here.
+    log.expect(r"type %d chars ok=true" % len(message), since=marked)
     wait_for(lambda: device.text_visible(message), "the typed text")
     device.screenshot("text")
     print("   typed:", message)
@@ -440,8 +596,13 @@ def run(device):
     # connection, which only exists for the plaintext guest port.
     if device.guest_adb_5555():
         step("Display page reads the device over the app's own adb connection")
-        phone.click(*device.bounds_of("btn_menu"))
+        menu = device.bounds_of("btn_menu")
+        marked = log.mark()
+        phone.click(*menu)
+        log.expect(r"click %d,%d completed" % menu, since=marked)
+        marked = log.mark()
         phone.click(*device.bounds_of("nav_display"))
+        log.expect(r"TYPE_VIEW_CLICKED .*text=DISPLAY", since=marked)
         state = wait_for(lambda: device.text_prefix("Resolution:"), "the display state", timeout=40)
         device.screenshot("display")
         print("   state:", state.replace("\n", " "))
@@ -455,8 +616,9 @@ def main():
     args = parser.parse_args()
 
     device = Device(Phone(serial=args.serial))
+    log = Logcat(device)
     try:
-        run(device)
+        run(device, log)
     except (SmokeError, PhoneError) as error:
         print(device.diagnostics(), flush=True)
         try:
@@ -465,6 +627,8 @@ def main():
             pass
         print("SMOKE FAILED: %s" % error, file=sys.stderr)
         return 1
+    finally:
+        log.close()
     print("SMOKE OK")
     return 0
 

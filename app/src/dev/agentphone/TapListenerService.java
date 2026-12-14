@@ -289,12 +289,62 @@ public class TapListenerService extends AccessibilityService {
                 : (android.view.WindowManager) service.getSystemService(WINDOW_SERVICE);
     }
 
+    /**
+     * Writes one line per event that carries a payload, so a test outside the
+     * app can wait for the UI to change instead of polling the view tree:
+     *
+     *   AgentEvent: TYPE_VIEW_TEXT_CHANGED pkg=dev.agentphone cls=android.widget.EditText text=hello
+     *
+     * Events without text, content description or a window state change are
+     * dropped: a reader looking for a specific string gains nothing from them.
+     */
+    private static void logEvent(AccessibilityEvent event, int type) {
+        String text = eventText(event);
+        if (text == null && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+        StringBuilder line = new StringBuilder(AccessibilityEvent.eventTypeToString(type));
+        line.append(" pkg=").append(event.getPackageName());
+        CharSequence cls = event.getClassName();
+        if (cls != null) {
+            line.append(" cls=").append(cls);
+        }
+        if (text != null) {
+            line.append(" text=").append(text);
+        }
+        android.util.Log.i("AgentEvent", line.toString());
+    }
+
+    /** Event text (or content description when it has none), one line, bounded. */
+    private static String eventText(AccessibilityEvent event) {
+        StringBuilder out = new StringBuilder();
+        for (CharSequence piece : event.getText()) {
+            if (piece == null || piece.length() == 0) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append(" | ");
+            }
+            out.append(piece);
+        }
+        CharSequence description = event.getContentDescription();
+        if (out.length() == 0 && description != null) {
+            out.append(description);
+        }
+        if (out.length() == 0) {
+            return null;
+        }
+        String clean = out.toString().replace('\n', ' ').replace('\r', ' ').trim();
+        return clean.length() > 80 ? clean.substring(0, 80) : clean;
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) {
             return;
         }
         int type = event.getEventType();
+        logEvent(event, type);
         if (type != AccessibilityEvent.TYPE_VIEW_CLICKED
                 && type != AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
                 && type != AccessibilityEvent.TYPE_VIEW_SELECTED) {

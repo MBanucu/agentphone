@@ -190,9 +190,12 @@ python3 scripts/emulator_smoke.py --serial 127.0.0.1:5555   # no reinstall
 ```
 
 `emulator-smoke.sh` uninstalls and reinstalls first; running `emulator_smoke.py`
-by itself checks the install the phone already has. Both set the opacity to 100
-before the cursor checks, because the app's saved opacity is not a precondition
-anyone can assume.
+by itself checks the install the phone already has. On a phone whose adbd asks
+for keys, the smoke test starts by clearing the app's data so it generates a
+fresh one and the "Allow USB debugging?" dialog appears; that also wipes the
+saved opacity, page and drawer state, which the test sets again as it goes.
+Both set the opacity to 100 before the cursor checks, because the app's saved
+opacity is not a precondition anyone can assume.
 
 The smoke test writes screenshots to `artifacts/` and covers what unit tests
 cannot: the cursor is trusted and opaque, `MOVE` lands on the exact point,

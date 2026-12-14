@@ -372,6 +372,7 @@ public class CursorService extends Service {
 
     private void setOpacity(int percent) {
         opacity = Math.max(0, Math.min(100, percent));
+        android.util.Log.i("AgentCursor", "opacity " + opacity);
         if (view != null) {
             view.setAlpha(alphaFor(opacity));
             view.invalidate();
