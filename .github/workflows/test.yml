@@ -75,7 +75,8 @@ jobs:
       - name: Smoke test on the emulator
         run: |
           set -euo pipefail
-          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          TOOLS="$(dirname "$(find "$ANDROID_HOME" -name sdkmanager -type f | head -1)")"
+          export PATH="$TOOLS:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           AVD=test
           if ! avdmanager list avd | grep -q "Name: $AVD"; then
             echo no | avdmanager create avd --force -n "$AVD" \
