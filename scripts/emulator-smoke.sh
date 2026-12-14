@@ -45,20 +45,28 @@ adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null |
 TESTER_PKG=dev.agentphone.tester
 TESTER_APK=build/agentphone-tester.apk
 [ -f "$TESTER_APK" ] || { echo "no APK at $TESTER_APK - run ./build.sh tester first" >&2; exit 1; }
+TESTER_SERVICE="$TESTER_PKG/$TESTER_PKG.TesterService"
 adb uninstall "$TESTER_PKG" >/dev/null 2>&1 || true
 adb install --no-incremental -r "$TESTER_APK"
+# Lets the tester bring its blank surface up without adb, as it does on a phone.
 adb shell appops set "$TESTER_PKG" SYSTEM_ALERT_WINDOW allow
+# Both services, or the app's cursor loses its overlay: the setting is a list.
+# A bound service also keeps the tester's process alive, which is what lets its
+# blank surface stay on screen between the pixel checks.
+SERVICES="$SERVICE:$TESTER_SERVICE"
 
 # Writing the settings is not enough on a fresh emulator: the accessibility
 # manager sometimes misses the newly installed package, so check that it really
 # enabled the service and retry (with a reboot) when it did not.
 enabled() {
-    adb shell dumpsys accessibility | grep "Enabled services" | grep -q "$SERVICE"
+    local dump
+    dump="$(adb shell dumpsys accessibility | grep "Enabled services")"
+    [[ "$dump" == *"$SERVICE"* && "$dump" == *"$TESTER_SERVICE"* ]]
 }
 
 for attempt in 1 2 3; do
     adb shell settings put secure accessibility_enabled 0
-    adb shell settings put secure enabled_accessibility_services "$SERVICE"
+    adb shell settings put secure enabled_accessibility_services "$SERVICES"
     adb shell settings put secure accessibility_enabled 1
     for _ in $(seq 15); do
         if enabled; then
