@@ -154,12 +154,9 @@ python3 -m unittest discover -s client -v
 ```
 
 `scripts/emulator-smoke.sh` installs a fresh build on the connected device or emulator, grants
-overlay and accessibility, and runs `scripts/emulator_smoke.py`. That test drives the app through
-the broadcast API and checks pixels: the cursor window is trusted, `MOVE` puts an opaque dot on the
-exact point, `TRAIL` draws and clears, `OPACITY` changes the dot, `CLICK`/`BACK` open and close the
-drawer, and `TEXT` lands in the test field. It sets the opacity to 100 before the cursor checks,
-because the app remembers the last opacity and a phone left at 0% draws an invisible cursor.
-Screenshots are written to `artifacts/`.
+overlay and accessibility to both packages, and runs the tester. On a phone whose adbd asks for keys
+(`ro.adb.secure=1`), the app's first connection to the guest's 5555 needs the "Allow USB debugging?"
+dialog answered once by hand; the `google_apis` image used in CI takes any key.
 
 `tester/` builds a second APK, `agentphone-tester`, which is the test itself running on the phone: it
 has its own accessibility service (events, gestures and `takeScreenshot`) and drives the app through
@@ -171,13 +168,11 @@ pixel checks use lives in that app, so nothing test-only ships in the app being 
 setting replaces the list, so both must be named), runs the tester and prints the verdict; a run
 takes about 8 seconds on a phone.
 
-CI (`.github/workflows/test.yml`) runs the unit tests on every push to `main` and the smoke test on
-an API 34 x86_64 emulator. The app's own adb connection is covered there when the guest's
-plaintext 5555 is listening: the smoke test clears the app's data so it has to generate a new key,
-answers the "Allow USB debugging?" dialog that follows (ticking *Always allow*), and then restarts
-the service to check the same key is trusted silently. On an image where `ro.adb.secure=0` there is
-no key check to make, so it skips both and goes straight to reading the Display page. What the emulator
-cannot cover is following a real finger or stylus, which needs this device's digitizer node.
+CI (`.github/workflows/test.yml`) runs the unit tests on every push to `main` and the tester on an
+API 34 x86_64 emulator, from a cached AVD snapshot so the boot does not dominate the job. The
+Display check is what covers the app's own adb connection: it fails unless the app reads
+`Resolution:` and `Density:` over that connection. What the emulator cannot cover is following a
+real finger or stylus, which needs this device's digitizer node.
 
 ## Limitations
 

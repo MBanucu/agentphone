@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a fresh build on the connected device/emulator, grants what the app
-# needs, and runs scripts/emulator_smoke.py. Used by the CI emulator job.
+# and the tester need, and runs the tester app. Used by the CI emulator job.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -82,8 +82,9 @@ done
 enabled || { echo "accessibility service could not be enabled" >&2; exit 1; }
 
 # Put adbd on the guest's own plaintext port so the app's in-app adb client has
-# something to talk to. It still has to be authorised; emulator_smoke.py
-# answers that dialog once and checks a later restart is not asked again.
+# something to talk to. On an image whose adbd asks for keys (ro.adb.secure=1)
+# that connection needs the "Allow USB debugging?" dialog answered once by hand;
+# the google_apis image used in CI takes any key.
 listens_on_5555() {
     adb shell cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep ":15B3" | grep -q " 0A "
 }
@@ -165,9 +166,5 @@ screenstream_start
 
 # The tester app is the tester: it drives the app from inside the phone and
 # reports one verdict, so no check depends on which window happens to be on
-# screen. SMOKE=adb runs the older harness that drives the app from the host.
-if [ "${SMOKE:-tester}" = "adb" ]; then
-    python3 scripts/emulator_smoke.py
-else
-    bash scripts/tester.sh --run
-fi
+# screen.
+bash scripts/tester.sh --run

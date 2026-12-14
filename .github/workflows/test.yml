@@ -43,7 +43,8 @@ jobs:
             SDKMANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f | head -1)"
           fi
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" \
+            "system-images;android-34;google_apis;x86_64"
 
       - name: Build APK
         run: |
@@ -59,16 +60,54 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Smoke test on the emulator
-        uses: reactivecircus/android-emulator-runner@v2
+      # The image and a booted AVD are the slow part of this job, so both are
+      # cached: the emulator saves a snapshot when it is killed at the end of a
+      # run, and the next run resumes from it instead of booting Android again.
+      # Bump the key when the image or emulator options change.
+      - name: Cache system image and boot snapshot
+        uses: actions/cache@v4
         with:
-          api-level: 34
-          arch: x86_64
-          target: google_apis
-          profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
-          script: bash scripts/emulator-smoke.sh
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/system-images
+            ~/.android/avd
+          key: emulator-api34-google_apis-x86_64-v1
+
+      - name: Smoke test on the emulator
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          AVD=test
+          if ! avdmanager list avd | grep -q "Name: $AVD"; then
+            echo no | avdmanager create avd --force -n "$AVD" \
+              -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          fi
+          if [ -f "$HOME/.android/avd/$AVD.avd/snapshots/default_boot/snapshot.pb" ]; then
+            echo "booting from the cached snapshot"
+          else
+            echo "no snapshot yet: a cold boot saves one for the next run"
+          fi
+          nohup emulator -avd "$AVD" -no-window -no-audio -no-boot-anim -no-metrics \
+            -gpu swiftshader_indirect -netdelay none -netspeed full >emulator.log 2>&1 &
+          adb wait-for-device
+          for _ in $(seq 150); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 2
+          done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] || { tail -40 emulator.log; exit 1; }
+          # The action this replaced did the same; a tester click landing mid-animation
+          # would otherwise be timing dependent.
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell input keyevent 82 || true
+          bash scripts/emulator-smoke.sh
+
+      - name: Kill the emulator and save its snapshot
+        if: always()
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb emu kill || true
+          sleep 5
 
       - name: Upload screenshots
         if: always()
