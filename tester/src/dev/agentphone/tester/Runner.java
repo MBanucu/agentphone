@@ -153,8 +153,12 @@ class Runner {
         fill(100);
         final int x = width / 2;
         final int y = height / 2;
+        // The first move can land before the cursor service has drawn anything,
+        // and the position is idempotent, so say it twice.
         send(new Intent(APP + ".MOVE").putExtra("x", x).putExtra("y", y));
-        await("the cursor at " + x + "," + y, 8000, new Condition() {
+        sleep(1000);
+        send(new Intent(APP + ".MOVE").putExtra("x", x).putExtra("y", y));
+        await("the cursor at " + x + "," + y, 15000, new Condition() {
             @Override
             public boolean holds() {
                 return capture() && near(pixel(x, y), CURSOR);
@@ -284,7 +288,9 @@ class Runner {
     /** The tester's own surface: no test-only activity ships in the app. */
     private void openBlank() {
         context.startActivity(new Intent(context, BlankActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("color", BLANK_COLOR));
         awaitWindow("dev.agentphone.tester");
     }
@@ -304,16 +310,26 @@ class Runner {
      * its precondition is that the surface is what is showing.
      */
     private void ensureBlank() {
-        if (capture() && near(pixel(width / 8, height / 8), BLANK)) {
-            return;
-        }
-        openBlank();
-        await("the blank surface", 15000, new Condition() {
-            @Override
-            public boolean holds() {
-                return capture() && near(pixel(width / 8, height / 8), BLANK);
+        for (int attempt = 1; ; attempt++) {
+            if (capture() && near(pixel(width / 8, height / 8), BLANK)) {
+                return;
             }
-        });
+            if (attempt > 3) {
+                throw new IllegalStateException("the surface would not come back to the front");
+            }
+            openBlank();
+            try {
+                await("the blank surface", 8000, new Condition() {
+                    @Override
+                    public boolean holds() {
+                        return capture() && near(pixel(width / 8, height / 8), BLANK);
+                    }
+                });
+                return;
+            } catch (IllegalStateException stillCovered) {
+                sleep(500);
+            }
+        }
     }
 
     /** Waits until the active window belongs to `packageName`, not the caller's. */
