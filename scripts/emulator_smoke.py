@@ -164,6 +164,10 @@ class Device:
         table = self.adb("shell", "cat", "/proc/net/tcp", "/proc/net/tcp6")
         return any(":15B3" in line and " 0A " in line for line in table.splitlines())
 
+    def secure_adbd(self):
+        """Whether adbd asks for key authorisation (`ro.adb.secure=1`)."""
+        return self.adb("shell", "getprop", "ro.adb.secure").strip() == "1"
+
     def diagnostics(self):
         """What to look at when a check fails: process, service binding, windows, log."""
         lines = []
@@ -294,29 +298,38 @@ def step(name):
 def authorise_app_adb(device):
     """Answers the app's 'Allow USB debugging?' dialog once.
 
-    A fresh install gets a new key, so the app's first connection to the
-    guest's adbd has to be authorised by the user. 'Always allow' writes the
-    key to adb_keys; a later connection must then be verified silently, which
-    is what the second half of this check asserts.
+    A fresh install gets a new key, so on an image that asks for one the app's
+    first connection to the guest's adbd has to be authorised by the user.
+    'Always allow' writes the key to adb_keys; a later connection must then be
+    verified silently, which is what the second half of this check asserts.
+
+    `ro.adb.secure=0` (the `google_apis` default) means adbd takes any key, so
+    there is no dialog to answer. Polling for one anyway costs three 25-second
+    timeouts, all of them guaranteed to end in "no dialog appeared"; read the
+    property instead and go straight to the restart check.
     """
     service = PACKAGE + "/.CursorService"
     answered = False
-    for attempt in range(1, 4):
-        device.adb("shell", "am", "force-stop", PACKAGE)
-        device.adb("shell", "am", "start-foreground-service", "-n", service)
-        deadline = time.time() + 25
-        while time.time() < deadline:
-            if device.answer_authorisation():
-                answered = True
+    if device.secure_adbd():
+        for attempt in range(1, 4):
+            device.adb("shell", "am", "force-stop", PACKAGE)
+            device.adb("shell", "am", "start-foreground-service", "-n", service)
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                if device.answer_authorisation():
+                    answered = True
+                    break
+                time.sleep(1)
+            print("   attempt %d: dialog answered: %s" % (attempt, answered), flush=True)
+            if answered:
                 break
-            time.sleep(1)
-        print("   attempt %d: dialog answered: %s" % (attempt, answered))
-        if answered:
-            break
-    if not answered and device.dialog_root() is None:
-        # adbd may trust the app's key already (re-install over an authorised
-        # install); the restart below still has to connect without a prompt.
-        print("   no dialog appeared, checking the restart anyway")
+        if not answered and device.dialog_root() is None:
+            # adbd may trust the app's key already (re-install over an
+            # authorised install); the restart below still has to connect
+            # without a prompt.
+            print("   no dialog appeared, checking the restart anyway", flush=True)
+    else:
+        print("   ro.adb.secure=0: adbd takes any key, nothing to answer", flush=True)
 
     before = device.agentadb_log().count("connected, reading")
     device.adb("shell", "am", "force-stop", PACKAGE)
@@ -325,7 +338,7 @@ def authorise_app_adb(device):
              "the app's adb connection after a restart", timeout=45)
     if device.dialog_root() is not None:
         raise SmokeError("the same adb key was asked for authorisation again")
-    print("   reconnected after a restart without a dialog")
+    print("   reconnected after a restart without a dialog", flush=True)
 
     # force-stop drops the accessibility binding, and an unbound service puts
     # the cursor in an untrusted overlay the platform caps at 0.8 alpha, which

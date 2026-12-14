@@ -163,9 +163,10 @@ Screenshots are written to `artifacts/`.
 
 CI (`.github/workflows/test.yml`) runs the unit tests on every push to `main` and the smoke test on
 an API 34 x86_64 emulator. The app's own adb connection is covered there when the guest's
-plaintext 5555 is listening: the smoke test authorises the app's key once and then reads the
-Display page. What the emulator cannot cover is following a real finger or stylus, which needs
-this device's digitizer node.
+plaintext 5555 is listening: the smoke test checks the app's key is trusted — answering the
+"Allow USB debugging?" dialog on images that ask for one, and skipping that wait when
+`ro.adb.secure=0` means adbd takes any key — then reads the Display page. What the emulator
+cannot cover is following a real finger or stylus, which needs this device's digitizer node.
 
 ## Limitations
 
