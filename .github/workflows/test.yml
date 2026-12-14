@@ -89,8 +89,11 @@ jobs:
           fi
           nohup emulator -avd "$AVD" -no-window -no-audio -no-boot-anim -no-metrics \
             -gpu swiftshader_indirect -netdelay none -netspeed full >emulator.log 2>&1 &
-          adb wait-for-device
+          EMU=$!
+          # adb wait-for-device has no timeout, so watch the process itself: a
+          # machine without KVM makes the emulator exit at once.
           for _ in $(seq 150); do
+            kill -0 "$EMU" 2>/dev/null || { echo "the emulator exited"; tail -40 emulator.log; exit 1; }
             [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
             sleep 2
           done
