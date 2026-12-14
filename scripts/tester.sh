@@ -16,6 +16,12 @@ SERIAL_ARGS=()
 [ -n "${ANDROID_SERIAL:-}" ] && SERIAL_ARGS=(-s "$ANDROID_SERIAL")
 adb_() { adb "${SERIAL_ARGS[@]}" "$@"; }
 
+# The first app that hides the system bars on a fresh device gets the system's
+# "Viewing full screen" confirmation. It covers the top of the tester's blank
+# surface and takes the active window, so the trail and opacity checks see a
+# teal panel instead of the surface. A phone that has seen it once has this set.
+adb_ shell settings put secure immersive_mode_confirmations confirmed >/dev/null 2>&1 || true
+
 if [ "${1:-}" != "--run" ]; then
     ./build.sh app >/dev/null
     ./build.sh tester >/dev/null
