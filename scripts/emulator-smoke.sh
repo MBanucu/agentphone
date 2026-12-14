@@ -163,4 +163,11 @@ screenstream_stop() {
 trap screenstream_stop EXIT
 screenstream_start
 
-python3 scripts/emulator_smoke.py
+# The tester app is the tester: it drives the app from inside the phone and
+# reports one verdict, so no check depends on which window happens to be on
+# screen. SMOKE=adb runs the older harness that drives the app from the host.
+if [ "${SMOKE:-tester}" = "adb" ]; then
+    python3 scripts/emulator_smoke.py
+else
+    bash scripts/tester.sh --run
+fi
