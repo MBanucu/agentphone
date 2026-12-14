@@ -118,6 +118,29 @@ ss() {
     adb shell content call --uri "$SS_AUTH" --method "$@"
 }
 
+# Every fact that decides whether a recording can exist, in the job log: the
+# state the app reports, the platform's projection, the screen's power state,
+# the focused window and the recordings directory. Printed before and after the
+# start, so a missing MP4 names its cause instead of leaving a guess.
+screenstream_debug() {
+    local label="$1"
+    echo "screenstream[$label]: status"
+    ss status 2>&1 | sed 's/^/screenstream: /' || true
+    echo "screenstream[$label]: grant"
+    ss grant 2>&1 | sed 's/^/screenstream: /' || true
+    echo "screenstream[$label]: media_projection"
+    adb shell dumpsys media_projection 2>&1 | head -30 | sed 's/^/screenstream: /' || true
+    echo "screenstream[$label]: power"
+    adb shell dumpsys power 2>&1 | grep -E 'mWakefulness=|Display Power' \
+        | sed 's/^/screenstream: /' || true
+    echo "screenstream[$label]: focus"
+    adb shell dumpsys window 2>&1 | grep -E 'mCurrentFocus|mFocusedApp' \
+        | sed 's/^/screenstream: /' || true
+    echo "screenstream[$label]: recordings"
+    adb shell ls -lt "/sdcard/Android/data/$SS_PKG/files/recordings" 2>&1 \
+        | head -5 | sed 's/^/screenstream: /' || true
+}
+
 screenstream_start() {
     [ "${USE_SCREENSTREAM:-1}" = "1" ] || return 0
     local apk
@@ -132,30 +155,58 @@ screenstream_start() {
     fi
     # Headless consent: this app-op lets the platform answer for the dialog.
     adb shell appops set --uid "$SS_PKG" PROJECT_MEDIA allow >/dev/null 2>&1 || true
+    screenstream_debug before
+    # One start, not two. The activity asks for the projection, starts the
+    # capture and records it. A second `start` from the control surface races
+    # this one: it launches another consent activity, the second capture
+    # replaces the first, and the first projection's stop tears the service
+    # down - which is why `record` used to answer "nothing is streaming".
     adb shell am start -W -n "$SS_PKG/io.github.mbanucu.screenstream.ScreenStreamActivity" \
-        --ei scale 2 --ei port 0 --ei encoded_port 0 >/dev/null 2>&1 || true
-    ss start --extra port:i:0 --extra encoded_port:i:0 | sed 's/^/screenstream: /' || true
-    # `record` restarts a capture that has not produced a frame yet, and that
-    # second start is what used to fail to open its MP4.
+        --ei scale 2 --ei port 0 --ei encoded_port 0 --ez record true 2>&1 \
+        | sed 's/^/screenstream: /' || true
+    local status=""
     for _ in $(seq 20); do
-        ss status | grep -Eq 'frames_looked=([2-9]|[0-9]{2,})' && break
+        status="$(ss status 2>&1 || true)"
+        if echo "$status" | grep -q 'state=streaming' \
+                && echo "$status" | grep -q 'recording=/'; then
+            break
+        fi
         sleep 1
     done
-    ss record | sed 's/^/screenstream: /' || true
-    sleep 2
-    if ss status | grep -q 'recording=-'; then
-        echo "screenstream: recording did not start, asking once more"
-        ss record | sed 's/^/screenstream: /' || true
+    # A capture that came up after the activity's five-second record wait is
+    # live but not recording; the control surface can open the file now.
+    if echo "$status" | grep -q 'state=streaming' \
+            && ! echo "$status" | grep -q 'recording=/'; then
+        echo "screenstream: capture is live but not recording; asking the control surface"
+        ss record 2>&1 | sed 's/^/screenstream: /' || true
         sleep 2
+        status="$(ss status 2>&1 || true)"
     fi
+    echo "$status" | sed 's/^/screenstream: /' || true
+    if ! echo "$status" | grep -q 'recording=/'; then
+        echo "screenstream: recording did not start; logcat follows"
+        adb shell logcat -d -s ScreenStream:V Recorder:V MediaProjection:V 2>&1 \
+            | tail -80 | sed 's/^/screenstream: /' || true
+    fi
+    screenstream_debug after-start
     adb shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
 }
 
 screenstream_stop() {
     [ "${USE_SCREENSTREAM:-1}" = "1" ] || return 0
-    ss recording 2>/dev/null | sed 's/^/screenstream: /' || true
+    screenstream_debug stop
+    local reply file
+    # adb shell ends every line with \r; a path with one does not pull.
+    reply="$(ss recording 2>/dev/null | tr -d '\r' || true)"
+    echo "$reply" | sed 's/^/screenstream: /' || true
+    # Pull the file this run wrote, not every recording the device kept.
+    file="$(echo "$reply" | sed -n 's/^recording_file=\(.*\)$/\1/p' | head -1)"
     mkdir -p artifacts/screenstream
-    adb pull "/sdcard/Android/data/$SS_PKG/files/recordings/." artifacts/screenstream/ >/dev/null 2>&1 || true
+    if [ -n "$file" ]; then
+        adb pull "$file" artifacts/screenstream/ >/dev/null 2>&1 || true
+    else
+        adb pull "/sdcard/Android/data/$SS_PKG/files/recordings/." artifacts/screenstream/ >/dev/null 2>&1 || true
+    fi
     ss stop >/dev/null 2>&1 || true
     adb shell appops set --uid "$SS_PKG" PROJECT_MEDIA default >/dev/null 2>&1 || true
     ls -l artifacts/screenstream 2>/dev/null || true

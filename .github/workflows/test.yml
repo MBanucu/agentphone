@@ -112,6 +112,26 @@ jobs:
           adb shell input keyevent 82 || true
           bash scripts/emulator-smoke.sh
 
+      # The recording is a debug aid, so when it is missing the job log has to
+      # say why: the app's state, the platform's projection, the screen and the
+      # recordings directory, plus the full logcat and the emulator's own log.
+      - name: Collect emulator diagnostics
+        if: always()
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p artifacts/diagnostics
+          cp emulator.log artifacts/diagnostics/ 2>/dev/null || true
+          adb logcat -d > artifacts/diagnostics/logcat.txt 2>&1 || true
+          adb shell dumpsys media_projection > artifacts/diagnostics/media_projection.txt 2>&1 || true
+          adb shell dumpsys power > artifacts/diagnostics/power.txt 2>&1 || true
+          adb shell dumpsys activity services io.github.mbanucu.screenstream.app \
+            > artifacts/diagnostics/screenstream-services.txt 2>&1 || true
+          adb shell content call --uri content://io.github.mbanucu.screenstream.control \
+            --method status > artifacts/diagnostics/screenstream-status.txt 2>&1 || true
+          adb shell ls -l /sdcard/Android/data/io.github.mbanucu.screenstream.app/files/recordings \
+            > artifacts/diagnostics/recordings.txt 2>&1 || true
+          ls -l artifacts/diagnostics
+
       - name: Kill the emulator and save its snapshot
         if: always()
         run: |
@@ -127,10 +147,27 @@ jobs:
           path: artifacts/
           if-no-files-found: ignore
 
+      - name: Check the recording
+        if: always()
+        run: |
+          if [ -n "$(ls -A artifacts/screenstream 2>/dev/null)" ]; then
+            ls -l artifacts/screenstream
+          else
+            echo "no screenstream recording was pulled; see emulator-diagnostics"
+          fi
+
       - name: Upload screenstream recording
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: screenstream-recording
           path: artifacts/screenstream/
-          if-no-files-found: ignore
+          if-no-files-found: warn
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: emulator-diagnostics
+          path: artifacts/diagnostics/
+          if-no-files-found: warn
